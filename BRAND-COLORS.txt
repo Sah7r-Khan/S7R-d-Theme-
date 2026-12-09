@@ -1,0 +1,9 @@
+S7R-d brand colors
+Primary violet  #8A2BE2
+Lavender        #B57CFF
+Light facet     #E2C8FF
+Deep violet     #7034D6
+Background      #0B0B0E
+Text            #FFFFFF
+Font            Inter Bold (wordmark), DejaVu Sans Mono (tagline)
+Tagline         BUILT DIFFERENT
