@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-title S7R-d [BUILT DIFFERENT] - Setup v8.3
+title S7R-d [BUILT DIFFERENT] - Setup v8.3.5
 cd /d "%~dp0"
 powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%~dp0' -Recurse -File | Unblock-File" 2>nul
 
@@ -9,7 +9,7 @@ cls
 echo.
 echo    ======================================================
 echo        S7R-d   ^|   B U I L T   D I F F E R E N T
-echo        Windows 11 Theme Pack  -  Setup  v8.3
+echo        Windows 11 Theme Pack  -  Setup  v8.3.5
 echo    ======================================================
 echo.
 echo     [1]  Install everything            (recommended)

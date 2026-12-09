@@ -67,7 +67,7 @@ Every key except `Name` is optional. Only the keys present are applied. `Wallpap
 
 ## Installer (v8.3)
 
-**Building the full pack:** `python3 tools/build-package.py --out dist --wallpapers <jpg dir> --lively <S7Rd-Lively.zip> [--base <old pack>]` produces `S7R-d-Theme-Pack-v8.3.zip` with every asset (missing icons and cursors are generated) and a fresh manifest.
+**Building the full pack:** `python3 tools/build-package.py --out dist --wallpapers <jpg dir> --lively <S7Rd-Lively.zip> [--base <old pack>]` produces `S7R-d-Theme-Pack-v<version>.zip` with every asset (missing icons and cursors are generated) and a fresh manifest.
 
 Double-click **`1-Install.cmd`** (or `2-Preview-DryRun.cmd` first to see the plan without changing anything).
 
