@@ -201,6 +201,7 @@ $BadgeLauncher = Join-Path $BadgeAppDir 'Start S7R-d Taskbar Badge.lnk'
 $BadgeRunKey   = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $StudioSrc     = Join-Path $PSScriptRoot 'S7Rd-Studio.ps1'
 $StudioCopy    = Join-Path $AppRoot 'Installer\S7Rd-Studio.ps1'
+$LauncherExe   = Join-Path $AppRoot 'Installer\S7Rd-Launcher.exe'
 $script:StartBadgeAtEnd = $false
 $script:NewPcName = $null
 
@@ -1056,6 +1057,22 @@ function Restore-FolderIcons {
     if (-not $script:DryRun) { Remove-Safe $IconBackupFile }
 }
 
+function Get-StudioCommand {
+    # @(program, arguments) for S7R-d Studio: the windowless launcher, so no PowerShell window appears
+    if (-not $WhatIfPreference -and -not (Test-Path -LiteralPath $LauncherExe)) {
+        $cs = Join-Path $PSScriptRoot 'TaskbarBadge\S7Rd-Launcher.cs'
+        if ((Test-Path -LiteralPath $cs) -and $PSVersionTable.PSEdition -ne 'Core') {
+            try {
+                New-Dir (Split-Path $LauncherExe)
+                Add-Type -TypeDefinition (Get-Content -LiteralPath $cs -Raw) -OutputAssembly $LauncherExe -OutputType WindowsApplication -ErrorAction Stop
+            } catch { Write-S7 "Windowless launcher not built ($($_.Exception.Message)); Studio opens through PowerShell." 'WARN' }
+        }
+    }
+    if (Test-Path -LiteralPath $LauncherExe) { return @($LauncherExe, "`"$StudioCopy`"") }
+    $psx = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    return @($psx, "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$StudioCopy`"")
+}
+
 function New-S7Shortcut {
     param([string]$Path, [string]$Target, [string]$Arguments, [string]$Icon, [string]$Description)
     if ($script:DryRun) { Write-S7 "DRY-RUN shortcut $Path"; return }
@@ -1324,6 +1341,7 @@ function Invoke-Install {
         New-Dir $WallDest
         # remove S7R-d wallpapers from an earlier version that are no longer in the pack (the slideshow shows the whole folder)
         $keep = @($wallSet.Walls | ForEach-Object { $_.Name })
+        if ($wallSet.Lock) { $keep += $wallSet.Lock.Name }
         foreach ($old in @(Get-ChildItem -LiteralPath $WallDest -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'S7Rd-*' -and $keep -notcontains $_.Name })) {
             if ($script:DryRun) { Write-S7 "DRY-RUN remove old wallpaper $($old.Name)"; continue }
             Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue
@@ -1588,11 +1606,11 @@ function Invoke-Install {
         Add-Result 'Branding' 'OK' 'OEM, owner, This PC, Bin, Network, Control Panel, C: label, description'
 
         if (-not $SkipDesktopMenu -and (Test-Path -LiteralPath $StudioSrc)) {
-            $psx = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $sc = Get-StudioCommand
             Set-RegValue $KeyDeskMenu 'MUIVerb' 'S7R-d Studio' 'String'
             Set-RegValue $KeyDeskMenu 'Icon' (Join-Path $IconDest 'S7Rd-App.ico') 'String'
             Set-RegValue $KeyDeskMenu 'Position' 'Top' 'String'
-            Set-RegValue "$KeyDeskMenu\command" '(Default)' "`"$psx`" -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$StudioCopy`"" 'String'
+            Set-RegValue "$KeyDeskMenu\command" '(Default)' ("`"" + $sc[0] + "`" " + $sc[1]) 'String'
             Add-Result 'Desktop menu' 'OK' 'right-click desktop > S7R-d Studio'
         } else { Add-Result 'Desktop menu' 'SKIPPED' }
 
@@ -1638,7 +1656,8 @@ function Invoke-Install {
             New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Theme - Verify.lnk') $psx "-NoProfile -ExecutionPolicy Bypass -File `"$InstallerCopy`" -Verify" $appIco 'Check that the S7R-d theme is applied'
             if (Test-Path -LiteralPath $StudioSrc) {
                 Copy-Asset $StudioSrc $StudioCopy
-                New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Studio.lnk') $psx "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$StudioCopy`"" $appIco 'S7R-d Studio - live theme editor (accent, wallpaper, taskbar, profiles)'
+                $sc = Get-StudioCommand
+                New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Studio.lnk') $sc[0] $sc[1] $appIco 'S7R-d Studio - live theme editor (accent, wallpaper, taskbar, profiles)'
             }
             New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Theme - Uninstall.lnk') $psx "-NoProfile -ExecutionPolicy Bypass -File `"$InstallerCopy`" -Uninstall" $appIco 'Remove the S7R-d theme and restore your old settings'
             Write-S7 "Start menu folder 'S7R-d' created (All apps > S7R-d). Right-click an item > Pin to Start." 'OK'

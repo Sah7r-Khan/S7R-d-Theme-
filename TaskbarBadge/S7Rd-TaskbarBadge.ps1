@@ -64,6 +64,35 @@ $HostExe      = Join-Path $PSHOME 'powershell.exe'
 if (-not (Test-Path -LiteralPath $HostExe)) { $HostExe = Join-Path $PSHOME 'pwsh.exe' }
 if (-not (Test-Path -LiteralPath $HostExe)) { $HostExe = (Get-Process -Id $PID).Path }
 $MySession    = (Get-Process -Id $PID).SessionId
+$Launcher     = Join-Path $AppDir 'S7Rd-Launcher.exe'   # windowless: no PowerShell window ever appears
+
+function Install-Launcher {
+    # Compiles TaskbarBadge\S7Rd-Launcher.cs into a tiny windowless exe (Windows PowerShell 5.1 only).
+    $cs = Join-Path $PSScriptRoot 'S7Rd-Launcher.cs'
+    if (-not (Test-Path -LiteralPath $cs)) { Write-BadgeLog 'S7Rd-Launcher.cs not found - using powershell.exe directly.'; return }
+    if ($PSVersionTable.PSEdition -eq 'Core') { Write-BadgeLog 'Launcher needs Windows PowerShell 5.1 to compile - using powershell.exe directly.'; return }
+    $tmp = Join-Path $AppDir ('S7Rd-Launcher-' + [guid]::NewGuid().ToString('N') + '.exe')
+    try {
+        Add-Type -TypeDefinition (Get-Content -LiteralPath $cs -Raw) -OutputAssembly $tmp -OutputType WindowsApplication -ErrorAction Stop
+        try { Move-Item -LiteralPath $tmp -Destination $Launcher -Force -ErrorAction Stop }
+        catch { if (-not (Test-Path -LiteralPath $Launcher)) { throw } }   # old copy in use: keep it
+        Write-BadgeLog 'Windowless launcher built.'
+    } catch {
+        Write-BadgeLog ('Windowless launcher could not be built: ' + $_.Exception.Message)
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Get-LaunchCommand([string]$extra) {
+    # @(program, arguments): the windowless launcher when it exists, else hidden powershell.exe
+    if (Test-Path -LiteralPath $Launcher) {
+        $a = '"' + $AppPs1 + '"'
+        if ($extra) { $a += ' ' + $extra }
+        return @($Launcher, $a)
+    }
+    return @($HostExe, (Get-HostArgs $extra))
+}
 
 function Stop-Badge {
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
@@ -82,8 +111,9 @@ function New-BadgeShortcut([string]$Path, [string]$Extra, [string]$Desc) {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
         $ws = New-Object -ComObject WScript.Shell
         $lnk = $ws.CreateShortcut($Path)
-        $lnk.TargetPath = $HostExe
-        $lnk.Arguments = (Get-HostArgs $Extra)
+        $cmd = Get-LaunchCommand $Extra
+        $lnk.TargetPath = $cmd[0]
+        $lnk.Arguments = $cmd[1]
         $lnk.WorkingDirectory = $AppDir
         $lnk.WindowStyle = 7                      # minimized: no console flash
         $lnk.Description = $Desc
@@ -119,6 +149,7 @@ function Register-BadgeTask {
         $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
         $sid = $id.User.Value
         $start = (Get-Date).Date.ToString('yyyy-MM-ddTHH:mm:ss')
+        $taskCmd = Get-LaunchCommand ''
         $xml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -169,8 +200,8 @@ function Register-BadgeTask {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>$(ConvertTo-XmlText $HostExe)</Command>
-      <Arguments>$(ConvertTo-XmlText (Get-HostArgs ''))</Arguments>
+      <Command>$(ConvertTo-XmlText $taskCmd[0])</Command>
+      <Arguments>$(ConvertTo-XmlText $taskCmd[1])</Arguments>
       <WorkingDirectory>$(ConvertTo-XmlText $AppDir)</WorkingDirectory>
     </Exec>
   </Actions>
@@ -188,7 +219,8 @@ function Register-BadgeTask {
 }
 function Set-RunKeyBackup {
     # second autostart: at sign-in it hands over to the task (-Show), or runs the badge itself if there is no task
-    New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '-Show')) -PropertyType String -Force | Out-Null
+    $cmd = Get-LaunchCommand '-Show'
+    New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $cmd[0] + '" ' + $cmd[1]) -PropertyType String -Force | Out-Null
 }
 function Remove-BadgeTask {
     try { Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop } catch { }
@@ -211,7 +243,8 @@ function Start-BadgeProcess {
     if ($t -and $t.State -ne 'Disabled') {
         try { Start-ScheduledTask -InputObject $t -ErrorAction Stop; return } catch { }
     }
-    Start-Process -FilePath $HostExe -WindowStyle Hidden -ArgumentList (Get-HostArgs '')
+    $cmd = Get-LaunchCommand ''
+    Start-Process -FilePath $cmd[0] -WindowStyle Hidden -ArgumentList $cmd[1]
 }
 
 if ($ResetSettings) {
@@ -238,7 +271,10 @@ if ($Install) {
     $icoSrc = Join-Path (Split-Path -Parent $PSScriptRoot) 'Icons\S7Rd-App.ico'
     if (-not (Test-Path -LiteralPath $icoSrc)) { $icoSrc = Join-Path $PSScriptRoot 'Icons\S7Rd-App.ico' }
     if (Test-Path -LiteralPath $icoSrc) { Copy-Item -LiteralPath $icoSrc -Destination (Join-Path $AppDir 'S7Rd-App.ico') -Force }
-    Write-BadgeLog ('Install v8.1 from ' + $PSCommandPath)
+    $csSrc = Join-Path $PSScriptRoot 'S7Rd-Launcher.cs'
+    if (Test-Path -LiteralPath $csSrc) { Copy-Item -LiteralPath $csSrc -Destination (Join-Path $AppDir 'S7Rd-Launcher.cs') -Force }
+    Write-BadgeLog ('Install v8.2 from ' + $PSCommandPath)
+    Install-Launcher
     Set-RunKeyBackup
     if (Register-BadgeTask) {
         $how = 'permanent: scheduled task "' + $TaskName + '" starts it at sign-in and brings it back within 5 minutes'

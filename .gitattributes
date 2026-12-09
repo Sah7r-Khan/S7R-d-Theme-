@@ -10,3 +10,4 @@
 *.cur binary
 *.ani binary
 *.bmp binary
+*.cs text eol=crlf
