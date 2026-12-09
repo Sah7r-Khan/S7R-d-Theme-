@@ -1,5 +1,13 @@
 # Changelog
 
+## 8.3.4
+- **New clean portrait wallpapers** (`Wallpaper-Source/make-s7rd-portrait-clean.py`): Studio, Neon Hex, Synthwave, Bolt Power, Aurora and Magazine.
+  - Your photo stays at its own resolution and in its natural colours, with no filters on the face.
+  - Glow, shapes and the wordmark sit only behind or beside you.
+  - The straight cuts at the shoulders are faded out softly.
+- The effect-heavy designs 23–30 (contours, halftone, glitch, shards…) are no longer in the pack.
+- Your original wallpapers are included exactly as they are, with no upscaling or sharpening.
+
 ## 8.3.3
 - Reinstalling no longer stops with "cannot be performed on a file with a user-mapped section open". Windows keeps the sounds, cursors and icons it is using open, so files that are already up to date are now skipped. A locked file that changed is moved aside and replaced. A file that still can't be replaced only gives a warning.
 
