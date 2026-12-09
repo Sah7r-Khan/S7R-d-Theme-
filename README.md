@@ -67,6 +67,8 @@ Every key except `Name` is optional. Only the keys present are applied. `Wallpap
 
 ## Installer (v8.3)
 
+**Building the full pack:** `python3 tools/build-package.py --out dist --wallpapers <jpg dir> --lively <S7Rd-Lively.zip> [--base <old pack>]` produces `S7R-d-Theme-Pack-v8.3.zip` with every asset (missing icons and cursors are generated) and a fresh manifest.
+
 Double-click **`1-Install.cmd`** (or `2-Preview-DryRun.cmd` first to see the plan without changing anything).
 
 ```powershell
@@ -115,6 +117,8 @@ It installs wallpapers (slideshow), accent and dark mode, lock screen, a voice s
 
 ## Package layout
 ```
+S7R-d Setup.cmd           menu for everything (install, preview, verify, studio, custom, uninstall)
+START-HERE.html, CHANGELOG.md   guide and version history
 1-Install.cmd ... 8-Restore-ShortcutIcons.cmd   launchers (install, preview, verify, uninstall, badge, shortcut icons)
 Install-S7RdTheme.ps1     full installer (admin)
 Repair-S7RdCursors.ps1    transparent cursor backgrounds (run by the installer; also standalone)
@@ -124,6 +128,9 @@ Apply-S7RdShortcutIcons.ps1, Sign-S7RdScripts.ps1   optional tools
 Animated\Lively-Source\   editable source of the Lively 3D wallpaper
 Sound-Source\            tone generator (Python)
 Wallpaper-Source\        portrait wallpaper generator (Python)
+Icon-Source\             3D icon set, OEM logo and account picture generator (Python)
+Cursor-Source\           static cursor generator, 32-128 px (Python)
+tools\build-package.py   builds the complete self-contained zip (+ SHA256SUMS.txt)
 Wallpapers\ Sounds\ Icons\ Cursors\ Branding\ AccountPicture\   assets (checked against SHA256SUMS.txt)
 ```
 

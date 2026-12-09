@@ -5,3 +5,8 @@
 *.png binary
 *.wav binary
 *.ico binary
+*.html text eol=crlf
+*.py text eol=lf
+*.cur binary
+*.ani binary
+*.bmp binary
