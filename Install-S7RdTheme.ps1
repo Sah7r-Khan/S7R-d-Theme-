@@ -1,31 +1,35 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    S7R-d [BUILT DIFFERENT] - Windows 11 Theme Installer (v5.0)
+    S7R-d [BUILT DIFFERENT] - Windows 11 Theme Installer (v6.0)
 
 .DESCRIPTION
     Installs and applies the S7R-d theme: wallpapers (static or slideshow), accent
-    color (with a full Windows 11 accent palette), dark/light mode, lock screen,
-    sound scheme, Recycle Bin icons.
+    color, dark/light mode, lock screen, sound scheme, Recycle Bin icons.
     100% local: this script makes NO network connections and sends NO data anywhere.
 
-    For live, no-admin, undoable changes use S7Rd-Studio.ps1 instead. This installer
-    is the "full" path: it copies files into Windows folders and needs admin rights.
+    v6.0 adds
+      - 17 matching mouse cursors (2 animated), smaller and sharper
+      - Voice-branded sound scheme ("S7R-d. Built different.") for startup,
+        shutdown, notifications, alerts, USB connect/disconnect, unlock, errors
+      - S7R-d branding: OEM info (Settings > System > About), registered owner,
+        'This PC' label, Recycle Bin label, and the PC name (-PcName, default S7R-d)
+      - Faint portrait watermark in every wallpaper, 3D logos, 13+ slideshow images
+      - Everything is restored by -Uninstall (including the old PC name)
 
-    v5.0 highlights
-      - Backup lives in your own profile (%LOCALAPPDATA%\S7Rd), one per user
-      - Backup entries are allow-listed: a tampered backup.json cannot write
-        arbitrary registry keys during an elevated uninstall
-      - Uninstall only re-applies .theme files from Windows' own theme folders
-      - Uninstall now really removes values/keys that did not exist before
-        (fixes the blank Recycle Bin icon and dangling sound paths)
-      - -SkipWallpaper is honored by the generated .theme file too
-      - Backup is saved after every step (safe if the window is closed mid-way)
-      - Explorer restart only touches YOUR session, never starts an elevated shell
-      - Install options are remembered: -Verify checks what you installed
-      - Files not listed in SHA256SUMS.txt are skipped (use -AllowUnlisted)
-      - Old wallpapers are cleared before copying, so stale images never appear
-      - Windows 11 AccentPalette is generated (Start/taskbar shades match)
+    v4.0 highlights
+      - Wallpaper slideshow (auto-detects every non-lock image, JPG/PNG/BMP)
+      - .theme file is generated automatically (no pre-built S7Rd.theme needed)
+      - Backup is taken BEFORE anything changes (v3.0 saved it after the theme
+        was applied, so the "original" wallpaper in the backup was wrong)
+      - Uninstall re-applies your ORIGINAL Windows theme
+      - -DryRun now really changes nothing, including with -Uninstall
+      - -Verify health check (PASS/FAIL report, no admin needed)
+      - Wrong-profile protection, Constrained Language Mode check
+      - Manifest path-traversal guard + warning for unlisted files
+      - Corrupt/unreadable images are skipped instead of being installed
+      - Log rotation (keeps newest 10), progress bar, results summary, exit codes
+      - ASCII-only source (safe in Windows PowerShell 5.1)
 
 .PARAMETER Uninstall          Revert everything using the saved backup.
 .PARAMETER Verify             Check that the theme is installed correctly (read-only).
@@ -38,9 +42,10 @@
 .PARAMETER RestorePoint       Create a system restore point before changes.
 .PARAMETER NoExplorerRestart  Do not restart Explorer at the end.
 .PARAMETER GenerateManifest   Create SHA256SUMS.txt for all package assets, then exit.
-.PARAMETER AllowUnlisted      Also install asset files that are not listed in SHA256SUMS.txt.
 .PARAMETER Force              Continue even if the desktop user differs from the admin user.
 .PARAMETER NoPause            Do not wait for Enter at the end of an elevated window.
+.PARAMETER PcName            New computer name (default S7R-d, max 15 chars, letters/digits/hyphen). Needs a restart.
+.PARAMETER SkipCursors / SkipBranding / SkipPcName   Skip the cursor set, the OEM/owner/label branding, or the PC rename.
 .PARAMETER SkipWallpaper / SkipAccent / SkipLockScreen / SkipSounds / SkipIcons / SkipThemeFile
                               Skip individual components.
 
@@ -56,11 +61,10 @@
     .\Install-S7RdTheme.ps1 -Uninstall
 
 .NOTES
-    Package layout:  Wallpapers\  (images; the one whose name contains the word
-                                   Lock, Login or Logon becomes the lock screen)
+    Package layout:  Wallpapers\  (images; the one with Lock/Login/Logon in its name
+                                   becomes the lock screen)
                      Sounds\      (optional .wav files)
                      Icons\       (optional .ico files)
-    Exit codes: 0 = OK, 1 = error, 2 = -Verify found problems.
     If you edit this file, save it as "UTF-8 with BOM" or keep it ASCII.
 #>
 [CmdletBinding()]
@@ -76,7 +80,6 @@ param(
     [switch]$RestorePoint,
     [switch]$NoExplorerRestart,
     [switch]$GenerateManifest,
-    [switch]$AllowUnlisted,
     [switch]$Force,
     [switch]$NoPause,
     [switch]$SkipWallpaper,
@@ -85,20 +88,26 @@ param(
     [switch]$SkipSounds,
     [switch]$SkipIcons,
     [switch]$SkipThemeFile,
+    [switch]$SkipCursors,
+    [switch]$StaticCursors,
+    [switch]$SkipBranding,
+    [switch]$SkipStartMenu,
+    [switch]$SkipAccountPicture,
+    [switch]$SkipPcName,
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]{0,14}$')][string]$PcName = 'S7R-d',
     [switch]$Elevated
 )
 
 $ErrorActionPreference = 'Stop'
 $script:DryRun = [bool]$DryRun
-$Version = '5.0'
+$Version = '8.0'
 
 # ---------------------------------------------------------------
 # Constants and paths
 # ---------------------------------------------------------------
-$AppRoot       = Join-Path $env:LOCALAPPDATA 'S7Rd'
+$AppRoot       = Join-Path $env:ProgramData 'S7Rd'
 $LogDir        = Join-Path $AppRoot 'Logs'
 $BackupFile    = Join-Path $AppRoot 'backup.json'
-$LegacyBackup  = Join-Path $env:ProgramData 'S7Rd\backup.json'     # v3/v4 location
 $Stamp         = Get-Date -Format 'yyyyMMdd-HHmmss'
 $Action        = if ($Uninstall) { 'uninstall' } elseif ($Verify) { 'verify' } else { 'install' }
 $LogFile       = Join-Path $LogDir "S7Rd-$Action-$Stamp.log"
@@ -110,7 +119,6 @@ $SoundDest     = Join-Path $env:SystemRoot 'Media\S7Rd'
 $ThemeFileDest = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Themes\S7Rd.theme'
 
 $HeroName      = 'S7Rd-Wallpaper-Hero-4K.jpg'
-$LockPattern   = '(^|[-_ .])(lock|login|logon|lockscreen)([-_ .]|$)'
 $SchemeKey     = '.S7Rd'
 $SchemeName    = 'S7R-d (BUILT DIFFERENT)'
 $ThemeGuid     = '{5E7D0A64-8A2B-4E27-9C1D-57D2D0B7A001}'
@@ -123,15 +131,49 @@ $KeyPers       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Persona
 $KeyDwm        = 'HKCU:\Software\Microsoft\Windows\DWM'
 $KeyAccent     = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent'
 $KeyCsp        = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP'
-$KeySchemes    = 'HKCU:\AppEvents\Schemes'
 $BinClsidPath  = 'HKCU:\Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon'
+$KeyBinCls     = 'HKCU:\Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}'
+$KeyThisPc     = 'HKCU:\Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}'
+$KeyUserFiles  = 'HKCU:\Software\Classes\CLSID\{59031a47-3f72-44a7-89c5-5595fe6b30ee}'
+$KeyNetworkCls = 'HKCU:\Software\Classes\CLSID\{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}'
+$KeyCplCls     = 'HKCU:\Software\Classes\CLSID\{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}'
+$KeyShellIcons = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons'
+$KeyDriveIcons = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons'
+$KeyAcctPics   = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users'
+$IconBackupFile = Join-Path $AppRoot 'icons-backup.json'
+$StartMenuDir  = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\S7R-d'
+$InstallerCopy = Join-Path $AppRoot 'Installer\Install-S7RdTheme.ps1'
+$KeyCursors    = 'HKCU:\Control Panel\Cursors'
+$KeySchemes    = 'HKCU:\Control Panel\Cursors\Schemes'
+$KeyOem        = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation'
+$KeyNt         = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$KeyPcName     = 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName'
+$CursorDest    = Join-Path $ThemeDestRoot 'Cursors'
+$CursorMap     = [ordered]@{
+    Arrow = 'S7Rd-Arrow.cur'; Help = 'S7Rd-Help.cur'; AppStarting = 'S7Rd-Working.ani'; Wait = 'S7Rd-Busy.ani'
+    Crosshair = 'S7Rd-Cross.cur'; IBeam = 'S7Rd-IBeam.cur'; NWPen = 'S7Rd-Pen.cur'; No = 'S7Rd-No.cur'
+    SizeNS = 'S7Rd-SizeNS.cur'; SizeWE = 'S7Rd-SizeWE.cur'; SizeNWSE = 'S7Rd-SizeNWSE.cur'; SizeNESW = 'S7Rd-SizeNESW.cur'
+    SizeAll = 'S7Rd-SizeAll.cur'; UpArrow = 'S7Rd-UpArrow.cur'; Hand = 'S7Rd-Hand.cur'; Pin = 'S7Rd-Pin.cur'; Person = 'S7Rd-Person.cur'
+}
+# v6.1: animated glint on Arrow and Hand (use -StaticCursors for plain, non-animated ones)
+if (-not $StaticCursors) { $CursorMap['Arrow'] = 'S7Rd-ArrowGlint.ani'; $CursorMap['Hand'] = 'S7Rd-HandGlint.ani' }
+$script:OldPcName = $null
+$script:NewPcName = $null
 
 $SoundMap = @(
-    @{ App = '.Default'; Event = 'Notification.Default'; Wav = 'S7Rd-Notify.wav'   },
-    @{ App = '.Default'; Event = 'SystemAsterisk';       Wav = 'S7Rd-Notify.wav'   },
-    @{ App = '.Default'; Event = 'WindowsLogon';         Wav = 'S7Rd-Startup.wav'  },
-    @{ App = '.Default'; Event = 'SystemExit';           Wav = 'S7Rd-Shutdown.wav' },
-    @{ App = 'Explorer'; Event = 'EmptyRecycleBin';      Wav = 'S7Rd-Notify.wav'   }
+    @{ App = '.Default'; Event = 'Notification.Default';  Wav = 'S7Rd-Notify.wav'     },
+    @{ App = '.Default'; Event = 'Notification.IM';       Wav = 'S7Rd-Notify.wav'     },
+    @{ App = '.Default'; Event = 'Notification.Reminder'; Wav = 'S7Rd-Notify.wav'     },
+    @{ App = '.Default'; Event = 'Notification.Mail';     Wav = 'S7Rd-Notify.wav'     },
+    @{ App = '.Default'; Event = 'SystemAsterisk';        Wav = 'S7Rd-Notify.wav'     },
+    @{ App = '.Default'; Event = 'SystemExclamation';     Wav = 'S7Rd-Alert.wav'      },
+    @{ App = '.Default'; Event = 'SystemHand';            Wav = 'S7Rd-Error.wav'      },
+    @{ App = '.Default'; Event = 'DeviceConnect';         Wav = 'S7Rd-Connect.wav'    },
+    @{ App = '.Default'; Event = 'DeviceDisconnect';      Wav = 'S7Rd-Disconnect.wav' },
+    @{ App = '.Default'; Event = 'WindowsUnlock';         Wav = 'S7Rd-Unlock.wav'     },
+    @{ App = '.Default'; Event = 'WindowsLogon';          Wav = 'S7Rd-Startup.wav'    },
+    @{ App = '.Default'; Event = 'SystemExit';            Wav = 'S7Rd-Shutdown.wav'   },
+    @{ App = 'Explorer'; Event = 'EmptyRecycleBin';       Wav = 'S7Rd-Notify.wav'     }
 )
 
 # Values that are snapshotted BEFORE the theme is applied
@@ -139,32 +181,24 @@ $SnapshotList = @(
     @($KeyDesktop,  'Wallpaper'), @($KeyDesktop, 'WallpaperStyle'), @($KeyDesktop, 'TileWallpaper'),
     @($KeyPers,     'AppsUseLightTheme'), @($KeyPers, 'SystemUsesLightTheme'), @($KeyPers, 'ColorPrevalence'),
     @($KeyDwm,      'ColorizationColor'), @($KeyDwm, 'AccentColor'), @($KeyDwm, 'ColorPrevalence'),
-    @($KeyAccent,   'AccentColorMenu'), @($KeyAccent, 'StartColorMenu'), @($KeyAccent, 'AccentPalette'),
+    @($KeyAccent,   'AccentColorMenu'), @($KeyAccent, 'StartColorMenu'),
     @($KeyThemes,   'CurrentTheme'),
     @($KeySlide,    'Interval'), @($KeySlide, 'Shuffle'),
     @($KeyWallType, 'BackgroundType'),
-    @($KeyCsp,      'LockScreenImagePath'), @($KeyCsp, 'LockScreenImageUrl'), @($KeyCsp, 'LockScreenImageStatus')
+    @($KeyCsp,      'LockScreenImagePath'), @($KeyCsp, 'LockScreenImageUrl'), @($KeyCsp, 'LockScreenImageStatus'),
+    @($KeyCursors,  '(Default)'), @($KeyCursors, 'Scheme Source'),
+    @($KeyOem,      'Manufacturer'), @($KeyOem, 'Model'), @($KeyOem, 'SupportHours'), @($KeyOem, 'Logo'),
+    @($KeyNt,       'RegisteredOwner'), @($KeyNt, 'RegisteredOrganization'),
+    @($KeyThisPc,   'LocalizedString'), @($KeyBinCls, '(Default)')
 )
+foreach ($cn in $CursorMap.Keys) { $SnapshotList += , @($KeyCursors, $cn) }
 
-# Every registry value this script may ever write or restore. Anything else found in
-# backup.json is ignored, so a modified backup cannot be used to write other keys.
-$script:Allowed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-foreach ($s in $SnapshotList) { [void]$script:Allowed.Add("$($s[0])|$($s[1])") }
-foreach ($m in $SoundMap) {
-    foreach ($sub in @('.Current', $SchemeKey)) { [void]$script:Allowed.Add("$KeySchemes\Apps\$($m.App)\$($m.Event)\$sub|(Default)") }
-}
-foreach ($n in @("$KeySchemes\Names\$SchemeKey|(Default)", "$KeySchemes|(Default)",
-                 "$BinClsidPath|(Default)", "$BinClsidPath|empty", "$BinClsidPath|full")) { [void]$script:Allowed.Add($n) }
-$AllowedKinds = @('String', 'ExpandString', 'DWord', 'QWord', 'Binary', 'MultiString')
-
-$script:Results        = New-Object System.Collections.Generic.List[object]
-$script:Checks         = New-Object System.Collections.Generic.List[object]
-$script:BackupEntries  = New-Object System.Collections.Generic.List[object]
-$script:BackupIndex    = @{}
-$script:SavedOptions   = $null
-$script:ManifestListed = $null
-$script:StepNo         = 0
-$script:StepTotal      = 10
+$script:Results       = New-Object System.Collections.Generic.List[object]
+$script:Checks        = New-Object System.Collections.Generic.List[object]
+$script:BackupEntries = New-Object System.Collections.Generic.List[object]
+$script:BackupIndex   = @{}
+$script:StepNo        = 0
+$script:StepTotal     = 13
 
 # ---------------------------------------------------------------
 # Helpers: output
@@ -191,9 +225,6 @@ function Add-Check {
 
 function Show-Step {
     param([string]$Name)
-    # Persist what has been recorded so far: if the window is closed during this
-    # step, every earlier change can still be rolled back.
-    if ($script:StepNo -gt 0 -and $Action -eq 'install') { Export-Backup }
     $script:StepNo++
     $pct = [Math]::Min(100, [int](($script:StepNo / $script:StepTotal) * 100))
     Write-Progress -Activity 'S7R-d Theme' -Status $Name -PercentComplete $pct
@@ -207,8 +238,6 @@ function Test-IsAdmin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     return ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
-
-function Get-MySessionId { return (Get-Process -Id $PID).SessionId }
 
 function Initialize-Native {
     if ('S7Rd.Native' -as [type]) { return }
@@ -228,10 +257,8 @@ function Update-ShellSettings {
     if ($script:DryRun) { return }
     Initialize-Native
     $res = [UIntPtr]::Zero
-    # WM_SETTINGCHANGE broadcast so Explorer/apps re-read theme colors and taskbar settings
-    foreach ($area in 'ImmersiveColorSet', 'TraySettings') {
-        [void][S7Rd.Native]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, $area, 2, 5000, [ref]$res)
-    }
+    # WM_SETTINGCHANGE broadcast so Explorer/apps re-read theme colors
+    [void][S7Rd.Native]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'ImmersiveColorSet', 2, 5000, [ref]$res)
     # SHCNE_ASSOCCHANGED so icons refresh
     [S7Rd.Native]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 }
@@ -244,32 +271,16 @@ function Set-DesktopWallpaper {
     [void][S7Rd.Native]::SystemParametersInfo(20, 0, $Path, 3)
 }
 
-# Restarts Explorer for the CURRENT session only. Never launches explorer.exe from an
-# elevated process (that would give an elevated shell); Windows restarts it itself.
-function Restart-SessionExplorer {
-    $sid = Get-MySessionId
-    Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sid } |
-        Stop-Process -Force -ErrorAction SilentlyContinue
-    for ($i = 0; $i -lt 30; $i++) {
-        Start-Sleep -Milliseconds 500
-        if (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sid }) { return $true }
-    }
-    if (Test-IsAdmin) {
-        Write-S7 'Explorer did not restart on its own. Press Ctrl+Shift+Esc > Run new task > explorer.exe (leave "administrative privileges" unticked).' 'WARN'
-        return $false
-    }
-    Start-Process explorer.exe
-    return $true
+function Update-Cursors {
+    if ($script:DryRun) { return }
+    Initialize-Native
+    # SPI_SETCURSORS = 0x57 : reload the cursor scheme without signing out
+    [void][S7Rd.Native]::SystemParametersInfo(0x0057, 0, $null, 0)
 }
 
 function ConvertTo-DWord {
     param([uint32]$Value)
     return [BitConverter]::ToInt32([BitConverter]::GetBytes($Value), 0)
-}
-
-function Get-MixedColor {
-    param([int[]]$Rgb, [int[]]$Target, [double]$Amount)
-    return @(0, 1, 2 | ForEach-Object { [int][Math]::Round($Rgb[$_] + ($Target[$_] - $Rgb[$_]) * $Amount) })
 }
 
 function Get-AccentValues {
@@ -278,62 +289,17 @@ function Get-AccentValues {
     $r = [Convert]::ToInt32($h.Substring(0, 2), 16)
     $g = [Convert]::ToInt32($h.Substring(2, 2), 16)
     $b = [Convert]::ToInt32($h.Substring(4, 2), 16)
-    $base = @($r, $g, $b)
-    # Windows 11 AccentPalette: 8 x RGBA = light3, light2, light1, base, dark1, dark2, dark3, extra
-    $shades = @(
-        (Get-MixedColor $base @(255, 255, 255) 0.60),
-        (Get-MixedColor $base @(255, 255, 255) 0.40),
-        (Get-MixedColor $base @(255, 255, 255) 0.20),
-        $base,
-        (Get-MixedColor $base @(0, 0, 0) 0.12),
-        (Get-MixedColor $base @(0, 0, 0) 0.35),
-        (Get-MixedColor $base @(0, 0, 0) 0.60),
-        @(0xF7, 0x63, 0x0C)
-    )
-    $palette = New-Object byte[] 32
-    for ($i = 0; $i -lt 8; $i++) {
-        $palette[$i * 4] = [byte]$shades[$i][0]; $palette[$i * 4 + 1] = [byte]$shades[$i][1]
-        $palette[$i * 4 + 2] = [byte]$shades[$i][2]; $palette[$i * 4 + 3] = 0
-    }
-    $d1 = $shades[4]
     # ColorizationColor = 0xAARRGGBB ; AccentColor / AccentColorMenu = 0xAABBGGRR
     [pscustomobject]@{
-        Hex       = $h.ToUpper()
-        Argb      = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $r, $g, $b), 16)
-        Abgr      = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $b, $g, $r), 16)
-        StartAbgr = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $d1[2], $d1[1], $d1[0]), 16)
-        Palette   = $palette
+        Hex  = $h.ToUpper()
+        Argb = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $r, $g, $b), 16)
+        Abgr = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $b, $g, $r), 16)
     }
 }
 
 function Get-RegVal {
     param([string]$Path, [string]$Name)
     try { return (Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop).$Name } catch { return $null }
-}
-
-# Opens a key through .NET so the unnamed (Default) value can really be deleted.
-function Open-NetKey {
-    param([string]$Path, [bool]$Writable = $false)
-    if ($Path -notmatch '^(HKCU|HKLM):\\(.+)$') { return $null }
-    $hive = if ($Matches[1] -eq 'HKCU') { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
-    return $hive.OpenSubKey($Matches[2], $Writable)
-}
-
-function Remove-RegValueReal {
-    param([string]$Path, [string]$Name)
-    $k = Open-NetKey $Path $true
-    if (-not $k) { return }
-    try { $k.DeleteValue($(if ($Name -eq '(Default)') { '' } else { $Name }), $false) } finally { $k.Close() }
-}
-
-# Removes a key we created, but only while it is empty (never touches real data).
-function Remove-KeyIfEmpty {
-    param([string]$Path)
-    $k = Open-NetKey $Path $false
-    if (-not $k) { return }
-    $empty = ($k.ValueCount -eq 0) -and ($k.SubKeyCount -eq 0)
-    $k.Close()
-    if ($empty) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
 }
 
 # ---------------------------------------------------------------
@@ -372,15 +338,6 @@ function Get-ImageFiles {
     return @(Get-ChildItem -LiteralPath $Folder -File | Where-Object { $_.Extension -match '^\.(png|jpe?g|bmp)$' })
 }
 
-# $true when there is no manifest, or the file is listed in it (or -AllowUnlisted).
-function Test-Listed {
-    param($File)
-    if ($AllowUnlisted -or $null -eq $script:ManifestListed) { return $true }
-    if ($script:ManifestListed.ContainsKey($File.FullName.ToLowerInvariant())) { return $true }
-    Write-S7 "Skipped (not in SHA256SUMS.txt): $($File.Name). Re-run -GenerateManifest or use -AllowUnlisted." 'WARN'
-    return $false
-}
-
 # Returns $true if the image can be decoded. Warns when it is smaller than real 4K.
 function Test-ImageSize {
     param([string]$Path, [int]$MinWidth = 3840, [int]$MinHeight = 2160)
@@ -410,9 +367,9 @@ function Get-WallpaperSet {
     $set = [pscustomobject]@{ Lock = $null; Hero = $null; Walls = @() }
     $valid = @()
     foreach ($f in @(Get-ImageFiles $Folder | Sort-Object Name)) {
-        if ((Test-Listed $f) -and (Test-ImageSize $f.FullName)) { $valid += $f }
+        if (Test-ImageSize $f.FullName) { $valid += $f }
     }
-    $lock = $valid | Where-Object { $_.BaseName -match $LockPattern } | Select-Object -First 1
+    $lock = $valid | Where-Object { $_.Name -match 'lock|login|logon' } | Select-Object -First 1
     $walls = @($valid | Where-Object { -not $lock -or $_.FullName -ne $lock.FullName })
     $hero = $walls | Where-Object { $_.Name -eq $HeroName } | Select-Object -First 1
     if (-not $hero) { $hero = $walls | Where-Object { $_.Name -like '*Hero*' } | Select-Object -First 1 }
@@ -423,66 +380,32 @@ function Get-WallpaperSet {
     return $set
 }
 
-# A theme file is only re-applied when it is a .theme inside Windows' own theme folders.
-function Test-SafeThemePath {
-    param([string]$Path)
-    if (-not $Path) { return $false }
-    try { $full = [IO.Path]::GetFullPath($Path) } catch { return $false }
-    if ([IO.Path]::GetExtension($full) -ne '.theme') { return $false }
-    $roots = @(
-        ([IO.Path]::GetFullPath((Join-Path $env:SystemRoot 'Resources')).TrimEnd('\') + '\'),
-        ([IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Themes')).TrimEnd('\') + '\')
-    )
-    $inRoot = $false
-    foreach ($r in $roots) { if ($full.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) { $inRoot = $true } }
-    return $inRoot -and (Test-Path -LiteralPath $full -PathType Leaf)
-}
-
 # ---------------------------------------------------------------
 # Helpers: registry with automatic backup
 # ---------------------------------------------------------------
-function Test-BackupEntry {
-    param($Entry)
-    if (-not $Entry -or -not $Entry.Path -or -not $Entry.Name) { return $false }
-    if (-not $script:Allowed.Contains("$($Entry.Path)|$($Entry.Name)")) { return $false }
-    if ($Entry.Existed -and ($AllowedKinds -notcontains [string]$Entry.Kind)) { return $false }
-    return $true
-}
-
 function Import-Backup {
-    $file = $BackupFile
-    if (-not (Test-Path -LiteralPath $file)) {
-        if (-not (Test-Path -LiteralPath $LegacyBackup)) { return }
-        $file = $LegacyBackup
-        Write-S7 "Using backup from an older version: $LegacyBackup" 'INFO'
-    }
-    $data = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
-    $ignored = 0
+    if (-not (Test-Path -LiteralPath $BackupFile)) { return }
+    $data = Get-Content -Raw -LiteralPath $BackupFile | ConvertFrom-Json
+    if ($data.OldPcName) { $script:OldPcName = [string]$data.OldPcName }
+    if ($data.NewPcName) { $script:NewPcName = [string]$data.NewPcName }
     foreach ($e in @($data.Entries)) {
-        if (-not (Test-BackupEntry $e)) { $ignored++; continue }
-        $id = "$($e.Path)|$($e.Name)"
-        if ($script:BackupIndex.ContainsKey($id)) { continue }
         $script:BackupEntries.Add($e)
-        $script:BackupIndex[$id] = $true
+        $script:BackupIndex["$($e.Path)|$($e.Name)"] = $true
     }
-    if ($ignored -gt 0) { Write-S7 "Ignored $ignored unexpected backup entr$(if ($ignored -eq 1) { 'y' } else { 'ies' }) (not written by this installer)." 'WARN' }
-    if ($data.PSObject.Properties['Options']) { $script:SavedOptions = $data.Options }
 }
 
 function Export-Backup {
-    if ($script:DryRun -or $script:BackupEntries.Count -eq 0) { return }
+    if ($script:DryRun) { return }
     New-Item -ItemType Directory -Force -Path $AppRoot | Out-Null
     [object[]]$entries = $script:BackupEntries.ToArray()
     $obj = New-Object psobject
-    $obj | Add-Member -NotePropertyName Version -NotePropertyValue 5
+    $obj | Add-Member -NotePropertyName Version -NotePropertyValue 4
     $obj | Add-Member -NotePropertyName Updated -NotePropertyValue ((Get-Date).ToString('s'))
-    $obj | Add-Member -NotePropertyName User    -NotePropertyValue ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-    if ($script:SavedOptions) { $obj | Add-Member -NotePropertyName Options -NotePropertyValue $script:SavedOptions }
+    $obj | Add-Member -NotePropertyName OldPcName -NotePropertyValue $script:OldPcName
+    $obj | Add-Member -NotePropertyName NewPcName -NotePropertyValue $script:NewPcName
     $obj | Add-Member -NotePropertyName Entries -NotePropertyValue $entries
     $json = ConvertTo-Json -InputObject $obj -Depth 6
-    $tmp = "$BackupFile.tmp"
-    Set-Content -LiteralPath $tmp -Value $json -Encoding UTF8
-    Move-Item -LiteralPath $tmp -Destination $BackupFile -Force     # atomic-ish replace
+    Set-Content -LiteralPath $BackupFile -Value $json -Encoding UTF8
 }
 
 function Save-RegSnapshot {
@@ -490,9 +413,8 @@ function Save-RegSnapshot {
     $id = "$Path|$Name"
     if ($script:BackupIndex.ContainsKey($id)) { return }   # keep the FIRST original only
 
-    $keyExisted = $false; $existed = $false; $value = $null; $kind = $null
+    $existed = $false; $value = $null; $kind = $null
     if (Test-Path -LiteralPath $Path) {
-        $keyExisted = $true
         $key = Get-Item -LiteralPath $Path
         $n = if ($Name -eq '(Default)') { '' } else { $Name }
         if ($key.GetValueNames() -contains $n) {
@@ -502,7 +424,7 @@ function Save-RegSnapshot {
         }
     }
     $script:BackupEntries.Add([pscustomobject]@{
-        Path = $Path; Name = $Name; KeyExisted = $keyExisted; Existed = $existed; Kind = $kind; Value = $value
+        Path = $Path; Name = $Name; Existed = $existed; Kind = $kind; Value = $value
     })
     $script:BackupIndex[$id] = $true
 }
@@ -514,7 +436,6 @@ function Set-RegValue {
         $Value,
         [ValidateSet('String', 'ExpandString', 'DWord', 'QWord', 'Binary')][string]$Type = 'String'
     )
-    if (-not $script:Allowed.Contains("$Path|$Name")) { throw "Internal error: $Path [$Name] is not on the allow-list." }
     if ($script:DryRun) { Write-S7 "DRY-RUN reg $Path [$Name] = $Value"; return }
     Save-RegSnapshot -Path $Path -Name $Name      # snapshot BEFORE the key is created/changed
     if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
@@ -522,29 +443,6 @@ function Set-RegValue {
         Set-ItemProperty -LiteralPath $Path -Name '(Default)' -Value $Value
     } else {
         New-ItemProperty -LiteralPath $Path -Name $Name -PropertyType $Type -Value $Value -Force | Out-Null
-    }
-}
-
-function Restore-BackupEntry {
-    param($Entry)
-    if (-not $Entry.Existed) {
-        Remove-RegValueReal -Path $Entry.Path -Name $Entry.Name
-        # v4 backups have no KeyExisted field: then never remove keys (safe default)
-        if ($Entry.PSObject.Properties['KeyExisted'] -and -not $Entry.KeyExisted) { Remove-KeyIfEmpty $Entry.Path }
-        return
-    }
-    $val = $Entry.Value
-    switch ($Entry.Kind) {
-        'Binary'      { $val = [byte[]]@($val) }
-        'DWord'       { $val = [int]$val }
-        'QWord'       { $val = [long]$val }
-        'MultiString' { $val = [string[]]@($val) }
-    }
-    if (-not (Test-Path -LiteralPath $Entry.Path)) { New-Item -Path $Entry.Path -Force | Out-Null }
-    if ($Entry.Name -eq '(Default)') {
-        Set-ItemProperty -LiteralPath $Entry.Path -Name '(Default)' -Value $val
-    } else {
-        New-ItemProperty -LiteralPath $Entry.Path -Name $Entry.Name -PropertyType $Entry.Kind -Value $val -Force | Out-Null
     }
 }
 
@@ -559,22 +457,20 @@ function New-ThemeFile {
     $L.Add('DisplayName=' + $SchemeName)
     $L.Add('ThemeId=' + $ThemeGuid)
     $L.Add('')
-    if (-not $SkipWallpaper -and $WallSet.Hero) {
-        $L.Add('[Control Panel\Desktop]')
+    $L.Add('[Control Panel\Desktop]')
+    if ($WallSet.Hero) {
         $L.Add('Wallpaper=' + (Join-Path $WallDest $WallSet.Hero.Name))
-        $L.Add('TileWallpaper=0')
-        $L.Add('WallpaperStyle=10')
-        $L.Add('Pattern=')
-        $L.Add('')
     }
+    $L.Add('TileWallpaper=0')
+    $L.Add('WallpaperStyle=10')
+    $L.Add('Pattern=')
+    $L.Add('')
     $L.Add('[VisualStyles]')
     $L.Add('Path=%SystemRoot%\resources\Themes\Aero\Aero.msstyles')
     $L.Add('ColorStyle=NormalColor')
     $L.Add('Size=NormalSize')
-    if (-not $SkipAccent) {
-        $L.Add('AutoColorization=0')
-        $L.Add('ColorizationColor=0XC4' + $AccentHex)
-    }
+    $L.Add('AutoColorization=0')
+    if (-not $SkipAccent) { $L.Add('ColorizationColor=0XC4' + $AccentHex) }
     if ($Mode -ne 'Keep') {
         $L.Add('SystemMode=' + $Mode)
         $L.Add('AppMode=' + $Mode)
@@ -609,9 +505,7 @@ function Invoke-ThemeApply {
         if ($cur -and ([Environment]::ExpandEnvironmentVariables([string]$cur) -ieq $Path)) { $ok = $true; break }
     }
     Start-Sleep -Seconds 1
-    $sid = Get-MySessionId
-    Get-Process SystemSettings -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sid } |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     return $ok
 }
 
@@ -631,7 +525,7 @@ function Test-PackageIntegrity {
         if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
             $expected = $Matches[1]
             $rel = $Matches[2]
-            try { $full = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $rel)) } catch { $full = '' }
+            $full = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $rel))
             if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
                 Write-S7 "Integrity: path outside the package ignored: $rel" 'ERR'; $bad++; continue
             }
@@ -647,7 +541,17 @@ function Test-PackageIntegrity {
         }
     }
     if ($bad -gt 0) { throw "Package integrity check failed ($bad problem(s)). Re-download the package." }
-    $script:ManifestListed = $listed
+    # Warn about files in asset folders that the manifest does not know about
+    foreach ($d in 'Wallpapers', 'Sounds', 'Icons', 'Cursors', 'Branding', 'AccountPicture') {
+        $p = Join-Path $PSScriptRoot $d
+        if (Test-Path -LiteralPath $p) {
+            foreach ($f in Get-ChildItem -LiteralPath $p -Recurse -File) {
+                if (-not $listed.ContainsKey($f.FullName.ToLowerInvariant())) {
+                    Write-S7 "Not in manifest (added after it was generated): $($f.FullName.Substring($root.Length))" 'WARN'
+                }
+            }
+        }
+    }
     Write-S7 "Integrity verified ($checked file(s))." 'OK'
 }
 
@@ -657,9 +561,9 @@ function Test-PackageIntegrity {
 if ($GenerateManifest) {
     $out = Join-Path $PSScriptRoot 'SHA256SUMS.txt'
     $files = @()
-    foreach ($d in 'Wallpapers', 'Sounds', 'Icons') {
+    foreach ($d in 'Wallpapers', 'Sounds', 'Icons', 'Cursors', 'Branding', 'AccountPicture') {
         $p = Join-Path $PSScriptRoot $d
-        if (Test-Path $p) { $files += Get-ChildItem -Path $p -Recurse -File | Where-Object { $_.Name -ne '.gitkeep' } }
+        if (Test-Path $p) { $files += Get-ChildItem -Path $p -Recurse -File }
     }
     $lines = foreach ($f in $files) {
         $rel = $f.FullName.Substring($PSScriptRoot.Length).TrimStart('\')
@@ -683,49 +587,57 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
 # ---------------------------------------------------------------
 function Invoke-Verify {
     Write-S7 "=== S7R-d Theme VERIFY (v$Version) ===" 'HEAD'
-    Import-Backup
-    # Check what was actually installed, unless the caller overrides it on the command line
-    $o = $script:SavedOptions
-    if ($o) {
-        if (-not $script:BoundOuter.ContainsKey('Mode') -and $o.Mode) { $script:Mode = [string]$o.Mode }
-        if (-not $script:BoundOuter.ContainsKey('AccentColor') -and $o.AccentColor) { $script:AccentColor = [string]$o.AccentColor }
-        foreach ($sw in 'SkipWallpaper', 'SkipAccent', 'SkipLockScreen', 'SkipSounds', 'SkipIcons', 'SkipThemeFile') {
-            if (-not $script:BoundOuter.ContainsKey($sw) -and $o.PSObject.Properties[$sw]) { Set-Variable -Scope Script -Name $sw -Value ([bool]$o.$sw) }
-        }
-        Write-S7 "Checking against the options you installed with ($($o.Installed))." 'INFO'
-    }
-
     $wallCount = @(Get-ImageFiles $WallDest).Count
-    if (-not $SkipWallpaper) { Add-Check 'Wallpapers installed' ($wallCount -gt 0) "$wallCount image(s) in $WallDest" }
+    Add-Check 'Wallpapers installed' ($wallCount -gt 0) "$wallCount image(s) in $WallDest"
     if (-not $SkipThemeFile) {
         Add-Check 'Theme file present' (Test-Path -LiteralPath $ThemeFileDest) $ThemeFileDest
         $cur = Get-RegVal $KeyThemes 'CurrentTheme'
         $curFull = if ($cur) { [Environment]::ExpandEnvironmentVariables([string]$cur) } else { '' }
         Add-Check 'S7R-d is the active theme' ($curFull -ieq $ThemeFileDest) "$curFull"
     }
-    if ($script:Mode -ne 'Keep') {
-        $want = if ($script:Mode -eq 'Light') { 1 } else { 0 }
+    if ($Mode -ne 'Keep') {
+        $want = if ($Mode -eq 'Light') { 1 } else { 0 }
         $a = Get-RegVal $KeyPers 'AppsUseLightTheme'
         $s = Get-RegVal $KeyPers 'SystemUsesLightTheme'
-        Add-Check "Color mode = $($script:Mode)" (($a -eq $want) -and ($s -eq $want)) "apps=$a system=$s"
+        Add-Check "Color mode = $Mode" (($a -eq $want) -and ($s -eq $want)) "apps=$a system=$s"
     }
     if (-not $SkipAccent) {
-        $acc = Get-AccentValues $script:AccentColor
+        $acc = Get-AccentValues $AccentColor
         $got = Get-RegVal $KeyDwm 'AccentColor'
         $ok = ($null -ne $got) -and ((ConvertTo-DWord $acc.Abgr) -eq [int]$got)
         Add-Check "Accent = #$($acc.Hex)" $ok "AccentColor=$got"
     }
     if (-not $SkipLockScreen) {
         $lp = Get-RegVal $KeyCsp 'LockScreenImagePath'
-        Add-Check 'Lock screen registered' ([bool]($lp -and (Test-Path -LiteralPath $lp))) "$lp"
+        Add-Check 'Lock screen registered' ($lp -and (Test-Path -LiteralPath $lp)) "$lp"
     }
     if (-not $SkipSounds) {
-        Add-Check 'Sound scheme registered' (Test-Path -LiteralPath "$KeySchemes\Names\$SchemeKey") $SchemeName
+        Add-Check 'Sound scheme registered' (Test-Path -LiteralPath "HKCU:\AppEvents\Schemes\Names\$SchemeKey") $SchemeName
     }
     if (-not $SkipIcons) {
-        $ico = [string](Get-RegVal $BinClsidPath 'empty')
-        $icoFile = $ico -replace ',-?\d+$', ''
-        Add-Check 'Recycle Bin icon' ([bool]($icoFile -and (Test-Path -LiteralPath $icoFile))) "$ico"
+        $ico = Get-RegVal $BinClsidPath 'empty'
+        Add-Check 'Recycle Bin icon' ($ico -and (Test-Path -LiteralPath $ico)) "$ico"
+        $pcIco = Get-RegVal ($KeyThisPc + '\DefaultIcon') '(Default)'
+        Add-Check 'This PC icon' ($pcIco -and (Test-Path -LiteralPath $pcIco)) "$pcIco"
+        $fIco = Get-RegVal $KeyShellIcons '3'
+        $fIcoPath = if ($fIco) { ([string]$fIco).Split(',')[0] } else { '' }
+        $ftI = Get-RegVal 'HKCU:\Software\Classes\txtfile\DefaultIcon' '(Default)'
+        $ftP = if ($ftI) { ([string]$ftI).Split(',')[0] } else { '' }
+        Add-Check 'File-type icons (.txt)' ($ftP -and (Test-Path -LiteralPath $ftP)) "$ftI"
+        Add-Check 'Folder icon (all folders)' ($fIcoPath -and (Test-Path -LiteralPath $fIcoPath)) "$fIco"
+    }
+    if (-not $SkipCursors) {
+        $cp = Get-RegVal $KeyCursors 'Arrow'
+        $cpx = if ($cp) { [Environment]::ExpandEnvironmentVariables([string]$cp) } else { '' }
+        Add-Check 'Mouse cursor scheme' (($cpx -like '*S7Rd*') -and (Test-Path -LiteralPath $cpx)) "$cpx"
+    }
+    if (-not $SkipBranding) {
+        $mf = Get-RegVal $KeyOem 'Manufacturer'
+        Add-Check 'OEM branding (About / System)' ($mf -eq 'S7R-d') "$mf"
+    }
+    if (-not $SkipPcName) {
+        $pn = Get-RegVal $KeyPcName 'ComputerName'
+        Add-Check "PC name = $PcName" ($pn -ieq $PcName) "$pn (restart needed if just changed)"
     }
     Add-Check 'Backup available for uninstall' (Test-Path -LiteralPath $BackupFile) $BackupFile
 
@@ -737,7 +649,6 @@ function Invoke-Verify {
     return 2
 }
 
-$script:BoundOuter = @{} + $PSBoundParameters
 if ($Verify) { exit (Invoke-Verify) }
 
 # ---------------------------------------------------------------
@@ -756,15 +667,12 @@ if (-not $script:DryRun -and -not (Test-IsAdmin)) {
         }
     }
     $fwd += '-Elevated'
-    # Always relaunch the real console host (works from ISE / VS Code too)
-    $exe = if ($PSVersionTable.PSEdition -eq 'Core') { Join-Path $PSHOME 'pwsh.exe' } else { Join-Path $PSHOME 'powershell.exe' }
     try {
-        $p = Start-Process -FilePath $exe -ArgumentList $fwd -WorkingDirectory $PSScriptRoot -Verb RunAs -PassThru
+        Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $fwd -WorkingDirectory $PSScriptRoot -Verb RunAs
     } catch {
         Write-S7 'Elevation was cancelled. Nothing was changed.' 'ERR'
         exit 1
     }
-    if ($NoPause) { $p.WaitForExit(); exit $p.ExitCode }
     exit 0
 }
 
@@ -778,12 +686,12 @@ function Invoke-Uninstall {
     $orig = $script:BackupEntries | Where-Object { $_.Path -eq $KeyThemes -and $_.Name -eq 'CurrentTheme' } | Select-Object -First 1
     if ($orig -and $orig.Existed -and $orig.Value) {
         $origPath = [Environment]::ExpandEnvironmentVariables([string]$orig.Value)
-        if (($origPath -ine $ThemeFileDest) -and (Test-SafeThemePath $origPath)) {
+        if (($origPath -ine $ThemeFileDest) -and (Test-Path -LiteralPath $origPath)) {
             $null = Invoke-ThemeApply -Path $origPath
             Write-S7 "Original theme re-applied: $origPath" 'OK'
             Add-Result 'Original theme' 'RESTORED' (Split-Path $origPath -Leaf)
         } else {
-            Add-Result 'Original theme' 'SKIPPED' 'original file not found or not in a Windows theme folder'
+            Add-Result 'Original theme' 'SKIPPED' 'original file not found'
         }
     } else {
         Add-Result 'Original theme' 'SKIPPED' 'not in backup'
@@ -791,28 +699,73 @@ function Invoke-Uninstall {
 
     Show-Step 'Restoring registry from backup'
     if ($script:BackupEntries.Count -gt 0) {
-        $failed = 0
         foreach ($e in $script:BackupEntries) {
             try {
                 if ($script:DryRun) { Write-S7 "DRY-RUN restore $($e.Path) [$($e.Name)]"; continue }
-                Restore-BackupEntry $e
+                if (-not $e.Existed) {
+                    if ((Test-Path -LiteralPath $e.Path) -and ($e.Name -ne '(Default)')) {
+                        Remove-ItemProperty -LiteralPath $e.Path -Name $e.Name -ErrorAction SilentlyContinue
+                    }
+                    continue
+                }
+                $val = $e.Value
+                switch ($e.Kind) {
+                    'Binary' { $val = [byte[]]@($val) }
+                    'DWord'  { $val = [int]$val }
+                    'QWord'  { $val = [long]$val }
+                }
+                if (-not (Test-Path -LiteralPath $e.Path)) { New-Item -Path $e.Path -Force | Out-Null }
+                if ($e.Name -eq '(Default)') {
+                    Set-ItemProperty -LiteralPath $e.Path -Name '(Default)' -Value $val
+                } else {
+                    New-ItemProperty -LiteralPath $e.Path -Name $e.Name -PropertyType $e.Kind -Value $val -Force | Out-Null
+                }
             } catch {
-                $failed++
                 Write-S7 "Could not restore $($e.Path) [$($e.Name)]: $($_.Exception.Message)" 'WARN'
             }
         }
         Write-S7 "Processed $($script:BackupEntries.Count) registry value(s)." 'OK'
-        Add-Result 'Registry restore' $(if ($failed) { 'PARTIAL' } else { 'OK' }) "$($script:BackupEntries.Count) values, $failed failed"
+        Add-Result 'Registry restore' 'OK' "$($script:BackupEntries.Count) values"
     } else {
         Write-S7 'No backup.json found - removing files only.' 'WARN'
         Add-Result 'Registry restore' 'SKIPPED' 'no backup'
     }
 
+    if (-not $script:DryRun) { Update-Cursors }
+    if ($script:OldPcName -and $script:NewPcName) {
+        $curName = Get-RegVal $KeyPcName 'ComputerName'
+        if ($curName -ieq $script:NewPcName) {
+            if ($script:DryRun) { Write-S7 "DRY-RUN rename computer back to $($script:OldPcName)" }
+            else {
+                try { Rename-Computer -NewName $script:OldPcName -Force -ErrorAction Stop | Out-Null; Write-S7 "PC name restored to '$($script:OldPcName)' after restart." 'OK'; Add-Result 'PC name' 'RESTORED' 'restart required' }
+                catch { Write-S7 "Could not restore PC name: $($_.Exception.Message)" 'WARN' }
+            }
+        }
+    }
+
+    Show-Step 'Restoring icons and removing S7R-d extras'
+    foreach ($be in @($script:BackupEntries | Where-Object { $_.Name -eq '(Default)' -and -not $_.Existed -and $_.Path -like '*\DefaultIcon' })) {
+        Remove-Safe $be.Path
+        $parent = Split-Path -Path $be.Path -Parent
+        if ($parent -and (Test-Path -LiteralPath $parent) -and ($parent -like 'HKCU:\Software\Classes\*' -or $parent -like "$KeyDriveIcons\*")) {
+            $pk = Get-Item -LiteralPath $parent
+            if ($pk.SubKeyCount -eq 0 -and $pk.ValueCount -eq 0) { Remove-Safe $parent }
+        }
+    }
+    foreach ($be in @($script:BackupEntries | Where-Object { $_.Path -eq $BinClsidPath -and $_.Name -eq '(Default)' -and -not $_.Existed })) { Remove-Safe $BinClsidPath }
+    Restore-FolderIcons
+    Remove-Safe $StartMenuDir
+    $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    Remove-Safe (Join-Path $env:PUBLIC "AccountPictures\$mySid\S7Rd-Account-32.png")
+    foreach ($z in 32, 40, 48, 96, 192, 208, 240, 448) { Remove-Safe (Join-Path $env:PUBLIC "AccountPictures\$mySid\S7Rd-Account-$z.png") }
+    Remove-Safe (Join-Path $AppRoot 'AccountPicture')
+    Add-Result 'Icons / Start menu' 'RESTORED'
+
     Show-Step 'Removing S7R-d sound scheme keys'
     foreach ($m in $SoundMap) {
-        Remove-Safe "$KeySchemes\Apps\$($m.App)\$($m.Event)\$SchemeKey"
+        Remove-Safe "HKCU:\AppEvents\Schemes\Apps\$($m.App)\$($m.Event)\$SchemeKey"
     }
-    Remove-Safe "$KeySchemes\Names\$SchemeKey"
+    Remove-Safe "HKCU:\AppEvents\Schemes\Names\$SchemeKey"
     Add-Result 'Sound scheme' 'REMOVED'
 
     Show-Step 'Reapplying original wallpaper'
@@ -827,17 +780,167 @@ function Invoke-Uninstall {
     Add-Result 'Files' 'REMOVED'
 
     Show-Step 'Archiving backup'
-    if (-not $script:DryRun) {
-        foreach ($b in @($BackupFile, $LegacyBackup)) {
-            if (Test-Path -LiteralPath $b) {
-                Move-Item -LiteralPath $b -Destination (Join-Path (Split-Path $b) "backup.restored-$Stamp.json") -Force -ErrorAction SilentlyContinue
-            }
-        }
+    if ((Test-Path -LiteralPath $BackupFile) -and -not $script:DryRun) {
+        Move-Item -LiteralPath $BackupFile -Destination (Join-Path $AppRoot "backup.restored-$Stamp.json") -Force
     }
     Add-Result 'Backup' 'ARCHIVED'
 
     Show-Step 'Refreshing shell'
     Update-ShellSettings
+}
+
+# ---------------------------------------------------------------
+# v7 helpers: folder icons (desktop.ini), shortcuts, account picture
+# ---------------------------------------------------------------
+function Read-IconBackup {
+    if (Test-Path -LiteralPath $IconBackupFile) {
+        try { return @(Get-Content -Raw -LiteralPath $IconBackupFile | ConvertFrom-Json) } catch { return @() }
+    }
+    return @()
+}
+
+function Set-FolderIcon {
+    param([string]$Folder, [string]$Icon)
+    if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return $false }
+    if ($script:DryRun) { Write-S7 "DRY-RUN folder icon $Folder -> $Icon"; return $true }
+    try {
+        $ini = Join-Path $Folder 'desktop.ini'
+        $existed = Test-Path -LiteralPath $ini -PathType Leaf
+        $old = $null
+        if ($existed) { $old = [IO.File]::ReadAllText($ini) }
+        # remember the very first original only
+        $bk = @(Read-IconBackup)
+        if (-not ($bk | Where-Object { $_.Folder -ieq $Folder })) {
+            $bk += [pscustomobject]@{ Folder = $Folder; Existed = $existed; Text = $old }
+            ConvertTo-Json -InputObject @($bk) -Depth 4 | Set-Content -LiteralPath $IconBackupFile -Encoding UTF8
+        }
+        $lines = @()
+        if ($old) { $lines = @($old -split "`r?`n") }
+        $out = New-Object System.Collections.Generic.List[string]
+        $inSec = $false; $hasSec = $false; $done = $false
+        foreach ($ln in $lines) {
+            if ($ln -match '^\s*\[(.+)\]\s*$') {
+                if ($inSec -and -not $done) { $out.Add("IconResource=$Icon,0"); $done = $true }
+                $inSec = ($Matches[1] -ieq '.ShellClassInfo')
+                if ($inSec) { $hasSec = $true }
+                $out.Add($ln); continue
+            }
+            if ($inSec -and $ln -match '^\s*(IconResource|IconFile|IconIndex)\s*=') { continue }
+            if ($ln.Trim().Length -eq 0 -and $out.Count -eq 0) { continue }
+            $out.Add($ln)
+        }
+        if (-not $hasSec) { $out.Insert(0, '[.ShellClassInfo]'); $out.Insert(1, "IconResource=$Icon,0") }
+        elseif (-not $done) { $out.Add("IconResource=$Icon,0") }
+        if ($existed) { (Get-Item -LiteralPath $ini -Force).Attributes = 'Normal' }
+        Set-Content -LiteralPath $ini -Value ($out -join "`r`n") -Encoding Unicode -Force
+        (Get-Item -LiteralPath $ini -Force).Attributes = 'Hidden, System'
+        $fi = Get-Item -LiteralPath $Folder -Force
+        if (-not ($fi.Attributes -band [IO.FileAttributes]::ReadOnly)) { $fi.Attributes = $fi.Attributes -bor [IO.FileAttributes]::ReadOnly }
+        return $true
+    } catch {
+        Write-S7 "Folder icon not set for $Folder : $($_.Exception.Message)" 'WARN'
+        return $false
+    }
+}
+
+function Restore-FolderIcons {
+    foreach ($e in @(Read-IconBackup)) {
+        try {
+            if ($script:DryRun) { Write-S7 "DRY-RUN restore desktop.ini in $($e.Folder)"; continue }
+            $ini = Join-Path $e.Folder 'desktop.ini'
+            if (Test-Path -LiteralPath $ini) { (Get-Item -LiteralPath $ini -Force).Attributes = 'Normal' }
+            if ($e.Existed -and $e.Text) {
+                Set-Content -LiteralPath $ini -Value $e.Text -Encoding Unicode -Force
+                (Get-Item -LiteralPath $ini -Force).Attributes = 'Hidden, System'
+            } elseif (Test-Path -LiteralPath $ini) { Remove-Item -LiteralPath $ini -Force -ErrorAction SilentlyContinue }
+        } catch { Write-S7 "Could not restore $($e.Folder): $($_.Exception.Message)" 'WARN' }
+    }
+    if (-not $script:DryRun) { Remove-Safe $IconBackupFile }
+}
+
+function New-S7Shortcut {
+    param([string]$Path, [string]$Target, [string]$Arguments, [string]$Icon, [string]$Description)
+    if ($script:DryRun) { Write-S7 "DRY-RUN shortcut $Path"; return }
+    $ws = New-Object -ComObject WScript.Shell
+    $l = $ws.CreateShortcut($Path)
+    $l.TargetPath = $Target; $l.Arguments = $Arguments; $l.Description = $Description
+    if ($Icon -and (Test-Path -LiteralPath $Icon)) { $l.IconLocation = "$Icon,0" }
+    $l.Save()
+}
+
+function Set-FileTypeIcons {
+    param([string]$IcoDir)
+    $map = [ordered]@{
+        txt = 'File-TXT'; text = 'File-TXT'; log = 'File-LOG'; md = 'File-MD'; markdown = 'File-MD'
+        ini = 'File-INI'; cfg = 'File-INI'; conf = 'File-INI'; inf = 'File-INI'
+        json = 'File-JSON'; xml = 'File-XML'; xaml = 'File-XML'; csv = 'File-CSV'; tsv = 'File-CSV'
+        doc = 'File-DOC'; docx = 'File-DOC'; odt = 'File-DOC'; rtf = 'File-RTF'
+        xls = 'Spreadsheet'; xlsx = 'Spreadsheet'; ods = 'Spreadsheet'; ppt = 'Presentation'; pptx = 'Presentation'; odp = 'Presentation'
+        pdf = 'PDF'
+        zip = 'File-ZIP'; rar = 'File-ZIP'; '7z' = 'File-ZIP'; tar = 'File-ZIP'; gz = 'File-ZIP'; tgz = 'File-ZIP'; cab = 'File-ZIP'
+        iso = 'File-ISO'; img = 'File-ISO'
+        jpg = 'File-Image'; jpeg = 'File-Image'; png = 'File-Image'; gif = 'File-Image'; bmp = 'File-Image'; webp = 'File-Image'
+        tif = 'File-Image'; tiff = 'File-Image'; heic = 'File-Image'; svg = 'File-Image'
+        mp3 = 'File-Audio'; wav = 'File-Audio'; flac = 'File-Audio'; aac = 'File-Audio'; m4a = 'File-Audio'; ogg = 'File-Audio'; wma = 'File-Audio'; opus = 'File-Audio'
+        mp4 = 'File-Video'; mkv = 'File-Video'; avi = 'File-Video'; mov = 'File-Video'; wmv = 'File-Video'; webm = 'File-Video'; flv = 'File-Video'; m4v = 'File-Video'
+        ps1 = 'File-PowerShell'; bat = 'File-BAT'; cmd = 'File-BAT'; py = 'File-PY'; js = 'File-JS'
+        html = 'File-HTML'; htm = 'File-HTML'; css = 'File-CSS'
+        cpp = 'File-CPP'; c = 'File-CPP'; h = 'File-CPP'; hpp = 'File-CPP'; cs = 'File-CS'; java = 'File-JAVA'; sql = 'File-SQL'; sh = 'File-SH'
+        dll = 'File-DLL'; sys = 'File-SYS'; msi = 'File-MSI'; apk = 'File-APK'; torrent = 'File-Torrent'
+        ttf = 'File-Font'; otf = 'File-Font'; woff = 'File-Font'; woff2 = 'File-Font'
+    }
+    $n = 0
+    foreach ($ext in $map.Keys) {
+        $ico = Join-Path $IcoDir ('S7Rd-3D-' + $map[$ext] + '.ico')
+        if (-not $script:DryRun -and -not (Test-Path -LiteralPath $ico)) { continue }
+        $progs = New-Object System.Collections.Generic.List[string]
+        try { $v = (Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\.$ext" -ErrorAction Stop).GetValue(''); if ($v) { $progs.Add([string]$v) } } catch { }
+        try {
+            $u = (Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.$ext\UserChoice" -ErrorAction Stop).ProgId
+            if ($u -and $u -notlike 'Applications\*' -and $u -notlike 'AppX*' -and -not $progs.Contains([string]$u)) { $progs.Add([string]$u) }
+        } catch { }
+        foreach ($p in $progs) {
+            try { Set-RegValue "HKCU:\Software\Classes\$p\DefaultIcon" '(Default)' "$ico,0" 'String'; $n++ } catch { }
+        }
+    }
+    return $n
+}
+
+function Set-AccountPicture {
+    param([string]$SourceDir)
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sizes = 32, 40, 48, 96, 192, 208, 240, 448
+    $found = 0
+    foreach ($z in $sizes) { if (Test-Path -LiteralPath (Join-Path $SourceDir "S7Rd-Account-$z.png")) { $found++ } }
+    if ($found -eq 0) { return $false }
+    # Windows protects C:\Users\Public\AccountPictures\<SID>: try it first, otherwise use our own ProgramData folder
+    # (the registry only stores a path, so any folder that every account can read works).
+    $candidates = @((Join-Path $env:PUBLIC "AccountPictures\$sid"), (Join-Path $AppRoot 'AccountPicture'))
+    $dir = $null
+    foreach ($cand in $candidates) {
+        try {
+            New-Dir $cand
+            if ($script:DryRun) { $dir = $cand; break }
+            $probe = Join-Path $cand 'S7Rd-write-test.tmp'
+            Set-Content -LiteralPath $probe -Value 'x' -ErrorAction Stop
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            $dir = $cand; break
+        } catch { Write-S7 "Cannot write to $cand ($($_.Exception.Message)); trying next folder." 'INFO' }
+    }
+    if (-not $dir) { throw 'no writable folder for the account picture' }
+    $done = 0
+    foreach ($z in $sizes) {
+        $src = Join-Path $SourceDir "S7Rd-Account-$z.png"
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        $dst = Join-Path $dir "S7Rd-Account-$z.png"
+        try {
+            Copy-Asset $src $dst
+            Set-RegValue "$KeyAcctPics\$sid" "Image$z" $dst 'String'
+            $done++
+        } catch { Write-S7 "Account picture size $z skipped: $($_.Exception.Message)" 'WARN' }
+    }
+    if ($done -gt 0) { Write-S7 "Account picture files: $dir" 'INFO' }
+    return ($done -gt 0)
 }
 
 # ---------------------------------------------------------------
@@ -859,8 +962,7 @@ function Invoke-Install {
     $shellUser = $null
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     try {
-        $sid = Get-MySessionId
-        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$sid" | Select-Object -First 1
+        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1
         if ($ex) {
             $o = Invoke-CimMethod -InputObject $ex -MethodName GetOwner
             $shellUser = "$($o.Domain)\$($o.User)"
@@ -876,7 +978,7 @@ function Invoke-Install {
 
     $wallSet = [pscustomobject]@{ Lock = $null; Hero = $null; Walls = @() }
     if (Test-Asset $wallSrc 'Wallpapers folder') { $wallSet = Get-WallpaperSet $wallSrc }
-    $useSlide = (-not $NoSlideshow) -and (-not $SkipWallpaper) -and (-not $SkipThemeFile) -and ($wallSet.Walls.Count -ge 2)
+    $useSlide = (-not $NoSlideshow) -and (-not $SkipThemeFile) -and ($wallSet.Walls.Count -ge 2)
     if ($useSlide) { Write-S7 "Slideshow: $($wallSet.Walls.Count) images, every $SlideshowMinutes min$(if ($Shuffle) { ', shuffled' })." 'INFO' }
 
     if ($RestorePoint -and -not $script:DryRun) {
@@ -895,23 +997,13 @@ function Invoke-Install {
     Show-Step 'Backing up your current settings'
     Import-Backup
     foreach ($s in $SnapshotList) { Save-RegSnapshot -Path $s[0] -Name $s[1] }
-    $script:SavedOptions = [pscustomobject]@{
-        Installed = (Get-Date).ToString('s'); Version = $Version; Mode = $Mode; AccentColor = $AccentColor
-        Slideshow = $useSlide; SlideshowMinutes = $SlideshowMinutes; Shuffle = [bool]$Shuffle
-        SkipWallpaper = [bool]$SkipWallpaper; SkipAccent = [bool]$SkipAccent; SkipLockScreen = [bool]$SkipLockScreen
-        SkipSounds = [bool]$SkipSounds; SkipIcons = [bool]$SkipIcons; SkipThemeFile = [bool]$SkipThemeFile
-    }
     Export-Backup
     if (-not $script:DryRun) { Write-S7 "Backup saved: $BackupFile" 'OK' }
     Add-Result 'Backup' 'OK' "$($script:BackupEntries.Count) values"
 
     # ---- 3. Wallpaper files ------------------------------------------
     Show-Step 'Copying wallpapers'
-    if ($SkipWallpaper) {
-        Add-Result 'Wallpaper files' 'SKIPPED'
-    } elseif ($wallSet.Walls.Count -gt 0) {
-        # Clear images from an earlier install so they never show up in the slideshow
-        foreach ($old in @(Get-ImageFiles $WallDest)) { Remove-Safe $old.FullName }
+    if ($wallSet.Walls.Count -gt 0 -or $wallSet.Lock) {
         New-Dir $WallDest
         foreach ($w in $wallSet.Walls) { Copy-Asset $w.FullName $WallDest }
         Write-S7 "$($wallSet.Walls.Count) wallpaper(s) installed to $WallDest" 'OK'
@@ -921,7 +1013,7 @@ function Invoke-Install {
     # ---- 4. Theme file (generated; applied first so our overrides win) --
     Show-Step 'Theme file'
     $accent = Get-AccentValues $AccentColor
-    if (-not $SkipThemeFile -and ($wallSet.Hero -or $SkipWallpaper)) {
+    if (-not $SkipThemeFile -and $wallSet.Hero) {
         New-Dir (Split-Path $ThemeFileDest)
         $themeLines = New-ThemeFile -WallSet $wallSet -UseSlideshow $useSlide -AccentHex $accent.Hex
         if ($script:DryRun) { Write-S7 "DRY-RUN write $ThemeFileDest ($($themeLines.Count) lines)" }
@@ -961,9 +1053,8 @@ function Invoke-Install {
         Set-RegValue $KeyDwm    'ColorizationColor' (ConvertTo-DWord $accent.Argb) 'DWord'
         Set-RegValue $KeyDwm    'AccentColor'       (ConvertTo-DWord $accent.Abgr) 'DWord'
         Set-RegValue $KeyDwm    'ColorPrevalence'   1 'DWord'
-        Set-RegValue $KeyAccent 'AccentPalette'     $accent.Palette 'Binary'
         Set-RegValue $KeyAccent 'AccentColorMenu'   (ConvertTo-DWord $accent.Abgr) 'DWord'
-        Set-RegValue $KeyAccent 'StartColorMenu'    (ConvertTo-DWord $accent.StartAbgr) 'DWord'
+        Set-RegValue $KeyAccent 'StartColorMenu'    (ConvertTo-DWord $accent.Abgr) 'DWord'
         Set-RegValue $KeyPers   'ColorPrevalence'   1 'DWord'
         Write-S7 "Accent color set to #$($accent.Hex)." 'OK'
         Add-Result 'Accent' 'OK' "#$($accent.Hex)"
@@ -972,7 +1063,7 @@ function Invoke-Install {
     # ---- 7. Lock screen ----------------------------------------------
     Show-Step 'Lock screen'
     if ($SkipLockScreen -or -not $wallSet.Lock) {
-        if (-not $SkipLockScreen) { Write-S7 'No lock screen image found (file name must contain the word Lock, Login or Logon).' 'WARN' }
+        if (-not $SkipLockScreen) { Write-S7 'No lock screen image found (file name must contain Lock, Login or Logon).' 'WARN' }
         Add-Result 'Lock screen' 'SKIPPED'
     } else {
         New-Dir $ThemeDestRoot
@@ -993,66 +1084,219 @@ function Invoke-Install {
     # ---- 8. Sounds ---------------------------------------------------
     Show-Step 'Sound scheme'
     $wavs = @()
-    if (-not $SkipSounds -and (Test-Path -LiteralPath $soundSrc)) {
-        $wavs = @(Get-ChildItem -LiteralPath $soundSrc -Filter '*.wav' -File | Where-Object { Test-Listed $_ })
-    }
+    if (-not $SkipSounds -and (Test-Path -LiteralPath $soundSrc)) { $wavs = @(Get-ChildItem -LiteralPath $soundSrc -Filter '*.wav' -File) }
     if ($wavs.Count -gt 0) {
         New-Dir $SoundDest
         foreach ($w in $wavs) { Copy-Asset $w.FullName $SoundDest }
-        $wavNames = @($wavs | ForEach-Object { $_.Name })
 
-        Set-RegValue "$KeySchemes\Names\$SchemeKey" '(Default)' $SchemeName 'String'
+        Set-RegValue "HKCU:\AppEvents\Schemes\Names\$SchemeKey" '(Default)' $SchemeName 'String'
         $mapped = 0
         foreach ($m in $SoundMap) {
-            if ($wavNames -notcontains $m.Wav) {
+            $wavSrc = Join-Path $soundSrc $m.Wav
+            if (-not (Test-Path -LiteralPath $wavSrc)) {
                 Write-S7 "Sound file missing: $($m.Wav) - $($m.Event) left unchanged." 'WARN'
                 continue
             }
             $wavDest = Join-Path $SoundDest $m.Wav
             foreach ($sub in @('.Current', $SchemeKey)) {
-                Set-RegValue "$KeySchemes\Apps\$($m.App)\$($m.Event)\$sub" '(Default)' $wavDest 'String'
+                Set-RegValue "HKCU:\AppEvents\Schemes\Apps\$($m.App)\$($m.Event)\$sub" '(Default)' $wavDest 'String'
             }
             $mapped++
         }
-        Set-RegValue $KeySchemes '(Default)' $SchemeKey 'String'
+        Set-RegValue 'HKCU:\AppEvents\Schemes' '(Default)' $SchemeKey 'String'
         Write-S7 "Sound scheme '$SchemeName' applied ($mapped event(s))." 'OK'
-        Write-S7 'Note: Windows 11 plays the startup sound only if it is enabled in Settings > Personalization > Themes > Sounds, and usually skips the shutdown sound.' 'INFO'
         Add-Result 'Sounds' 'OK' "$mapped events"
     } else { Add-Result 'Sounds' 'SKIPPED' $(if ($SkipSounds) { '' } else { 'no .wav files' }) }
 
     # ---- 9. Icons ----------------------------------------------------
-    Show-Step 'Icons'
-    $icons = @()
-    if (-not $SkipIcons -and (Test-Path -LiteralPath $iconSrc)) {
-        $icons = @(Get-ChildItem -LiteralPath $iconSrc -Filter '*.ico' -File | Where-Object { Test-Listed $_ })
-    }
-    if ($icons.Count -gt 0) {
-        New-Dir $IconDest
-        foreach ($i in $icons) { Copy-Asset $i.FullName $IconDest }
-        $iconNames = @($icons | ForEach-Object { $_.Name })
+    Show-Step 'Icons (Recycle Bin, This PC, folders, drives, user folders)'
+    $icoRoot = Join-Path $iconSrc '3D\ICO'
+    $iconFiles = @()
+    if (-not $SkipIcons -and (Test-Path -LiteralPath $iconSrc)) { $iconFiles = @(Get-ChildItem -LiteralPath $iconSrc -Recurse -File) }
+    if ($iconFiles.Count -gt 0) {
+        # v7: copy the WHOLE Icons tree (v6 only copied the top folder, so the 3D icons were never applied)
+        foreach ($f in $iconFiles) {
+            $rel = $f.FullName.Substring($iconSrc.Length).TrimStart('\')
+            $dest = Join-Path $IconDest $rel
+            New-Dir (Split-Path $dest)
+            Copy-Asset $f.FullName $dest
+        }
+        $I3 = Join-Path $IconDest '3D\ICO'
+        $applied = 0
+        function Use-Ico([string]$name) { $p = Join-Path $I3 $name; if ((Test-Path -LiteralPath (Join-Path $icoRoot $name)) -or $script:DryRun) { return $p } else { return $null } }
+
+        # Recycle Bin (v6 behaviour kept)
         $fullIco  = Join-Path $IconDest 'S7Rd-RecycleFull.ico'
         $emptyIco = Join-Path $IconDest 'S7Rd-RecycleEmpty.ico'
-        if (($iconNames -contains 'S7Rd-RecycleFull.ico') -and ($iconNames -contains 'S7Rd-RecycleEmpty.ico')) {
-            Set-RegValue $BinClsidPath '(Default)' "$emptyIco,0" 'String'
-            Set-RegValue $BinClsidPath 'empty'     "$emptyIco,0" 'String'
-            Set-RegValue $BinClsidPath 'full'      "$fullIco,0"  'String'
-            Write-S7 'Recycle Bin icons (empty/full) installed.' 'OK'
-            Add-Result 'Recycle Bin icon' 'OK'
-        } else {
-            Write-S7 'Recycle Bin .ico files not found - skipped.' 'WARN'
-            Add-Result 'Recycle Bin icon' 'SKIPPED' 'ico files missing'
+        if (Test-Path -LiteralPath (Join-Path $iconSrc 'S7Rd-RecycleEmpty.ico')) {
+            Set-RegValue $BinClsidPath '(Default)' $emptyIco 'String'
+            Set-RegValue $BinClsidPath 'empty'     $emptyIco 'String'
+            Set-RegValue $BinClsidPath 'full'      $fullIco  'String'
+            $applied++
         }
-        if ($iconNames -contains 'S7Rd-App.ico') {
-            Write-S7 "App icon: $(Join-Path $IconDest 'S7Rd-App.ico') (shortcut > Properties > Change Icon)" 'INFO'
+        # Desktop icons: This PC, User files, Network, Control Panel
+        $map = @(
+            @{ Key = $KeyThisPc;     Ico = 'S7Rd-3D-ThisPC.ico';   Name = 'This PC' },
+            @{ Key = $KeyUserFiles;  Ico = 'S7Rd-3D-User.ico';     Name = 'User files' },
+            @{ Key = $KeyNetworkCls; Ico = 'S7Rd-3D-Network.ico';  Name = 'Network' },
+            @{ Key = $KeyCplCls;     Ico = 'S7Rd-3D-Settings.ico'; Name = 'Control Panel' }
+        )
+        foreach ($m in $map) {
+            $p = Use-Ico $m.Ico
+            if ($p) { Set-RegValue ($m.Key + '\DefaultIcon') '(Default)' $p 'String'; $applied++; Write-S7 "$($m.Name) icon set." 'OK' }
         }
+        # Folder (closed/open) and generic drive icons: every folder in Explorer
+        $fc = Use-Ico 'S7Rd-3D-Folder.ico'; $fo = Use-Ico 'S7Rd-3D-FolderOpen.ico'; $dr = Use-Ico 'S7Rd-3D-Drive.ico'
+        try {
+            if ($fc) { Set-RegValue $KeyShellIcons '3' "$fc,0" 'String'; $applied++ }
+            if ($fo) { Set-RegValue $KeyShellIcons '4' "$fo,0" 'String' }
+            if ($dr) { Set-RegValue $KeyShellIcons '8' "$dr,0" 'String' }
+            $ssd = Use-Ico 'S7Rd-3D-DriveSSD.ico'
+            if ($ssd) {
+                $sysLetter = $env:SystemDrive.Substring(0, 1).ToUpper()
+                Set-RegValue "$KeyDriveIcons\$sysLetter\DefaultIcon" '(Default)' $ssd 'String'
+            }
+            # v8: every other built-in generic icon (unknown file, document, program, removable/network/optical/RAM drive, shortcut arrow)
+            $extra = @(
+                @('0', 'S7Rd-3D-File-Unknown.ico'), @('1', 'S7Rd-3D-File-Generic.ico'), @('2', 'S7Rd-3D-App.ico'),
+                @('7', 'S7Rd-3D-USB.ico'), @('9', 'S7Rd-3D-DriveNet.ico'), @('10', 'S7Rd-3D-DriveNet.ico'),
+                @('11', 'S7Rd-3D-Disc.ico'), @('12', 'S7Rd-3D-Chip.ico'), @('29', 'S7Rd-3D-ShortcutOverlay.ico')
+            )
+            foreach ($x in $extra) {
+                $xp = Use-Ico $x[1]
+                if ($xp) { Set-RegValue $KeyShellIcons $x[0] "$xp,0" 'String' }
+            }
+            Write-S7 'Folder, drive and generic icons set.' 'OK'
+        } catch { Write-S7 "Folder/drive icons need admin rights: $($_.Exception.Message)" 'WARN' }
+        # Personal folders (desktop.ini): Documents, Pictures, Music, Videos, Downloads, Desktop
+        $pf = @(
+            @{ Path = [Environment]::GetFolderPath('MyDocuments'); Ico = 'S7Rd-3D-Documents.ico' },
+            @{ Path = [Environment]::GetFolderPath('MyPictures');  Ico = 'S7Rd-3D-Pictures.ico' },
+            @{ Path = [Environment]::GetFolderPath('MyMusic');     Ico = 'S7Rd-3D-Music.ico' },
+            @{ Path = [Environment]::GetFolderPath('MyVideos');    Ico = 'S7Rd-3D-Videos.ico' },
+            @{ Path = (Join-Path $env:USERPROFILE 'Downloads');    Ico = 'S7Rd-3D-Downloads.ico' },
+            @{ Path = [Environment]::GetFolderPath('Desktop');     Ico = 'S7Rd-3D-Desktop.ico' }
+        )
+        $pfOk = 0
+        foreach ($x in $pf) {
+            $p = Use-Ico $x.Ico
+            if ($p -and (Set-FolderIcon -Folder $x.Path -Icon $p)) { $pfOk++ }
+        }
+        Write-S7 "$pfOk personal folder icon(s) set." 'OK'
+        $ftN = 0
+        try { $ftN = Set-FileTypeIcons -IcoDir $I3 } catch { Write-S7 "File-type icons: $($_.Exception.Message)" 'WARN' }
+        Write-S7 "$ftN file-type icon(s) set (txt, docx, pdf, zip, images, audio, video, scripts, code ...)." 'OK'
+        Write-S7 "All icons copied to $I3 ($((@($iconFiles | Where-Object { $_.Extension -eq '.ico' })).Count) .ico files). App icon: $(Join-Path $IconDest 'S7Rd-App.ico')" 'INFO'
+        Add-Result 'Icons' 'OK' "$applied system icons + $pfOk folders"
         if (-not $script:DryRun) {
+            Start-Process 'ie4uinit.exe' -ArgumentList '-ClearIconCache' -WindowStyle Hidden -ErrorAction SilentlyContinue
             Start-Process 'ie4uinit.exe' -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue
         }
     } else { Add-Result 'Icons' 'SKIPPED' $(if ($SkipIcons) { '' } else { 'no icon files' }) }
 
-    # ---- 10. Finalize ------------------------------------------------
+    # ---- 10. Cursors -------------------------------------------------
+    Show-Step 'Mouse cursors'
+    $curSrc = Join-Path $PSScriptRoot 'Cursors'
+    $curOk = (-not $SkipCursors) -and (Test-Path -LiteralPath $curSrc)
+    if ($curOk) {
+        foreach ($v in $CursorMap.Values) {
+            if (-not (Test-Path -LiteralPath (Join-Path $curSrc $v))) { $curOk = $false; Write-S7 "Cursor file missing: $v" 'WARN' }
+        }
+    }
+    if ($curOk) {
+        New-Dir $CursorDest
+        foreach ($cf in @(Get-ChildItem -LiteralPath $curSrc -File)) { Copy-Asset $cf.FullName $CursorDest }
+        $curPaths = @()
+        foreach ($ck in $CursorMap.Keys) {
+            $cp = Join-Path $CursorDest $CursorMap[$ck]
+            $curPaths += $cp
+            Set-RegValue $KeyCursors $ck $cp 'ExpandString'
+        }
+        Set-RegValue $KeyCursors '(Default)'     $SchemeName 'String'
+        Set-RegValue $KeyCursors 'Scheme Source' 1           'DWord'
+        Set-RegValue $KeySchemes $SchemeName     ($curPaths -join ',') 'ExpandString'
+        Update-Cursors
+        Write-S7 "Cursor scheme '$SchemeName' applied (17 cursors)." 'OK'
+        Add-Result 'Cursors' 'OK' '17 cursors'
+    } else { Add-Result 'Cursors' 'SKIPPED' $(if ($SkipCursors) { '' } else { 'Cursors folder incomplete' }) }
+
+    # ---- 11. Windows branding and names ------------------------------
+    Show-Step 'Windows branding and names'
+    if (-not $SkipBranding) {
+        $oemBmp = Join-Path $PSScriptRoot 'Branding\S7Rd-OEM-Logo.bmp'
+        $logoDest = $null
+        if (Test-Path -LiteralPath $oemBmp) {
+            New-Dir $ThemeDestRoot
+            $logoDest = Join-Path $ThemeDestRoot 'S7Rd-OEM-Logo.bmp'
+            Copy-Asset $oemBmp $logoDest
+        }
+        Set-RegValue $KeyOem 'Manufacturer' 'S7R-d'           'String'
+        Set-RegValue $KeyOem 'Model'        'BUILT DIFFERENT' 'String'
+        Set-RegValue $KeyOem 'SupportHours' 'Always'          'String'
+        if ($logoDest) { Set-RegValue $KeyOem 'Logo' $logoDest 'String' }
+        Set-RegValue $KeyNt 'RegisteredOwner'        'S7R-d'                  'String'
+        Set-RegValue $KeyNt 'RegisteredOrganization' 'S7R-d | BUILT DIFFERENT' 'String'
+        Set-RegValue $KeyThisPc 'LocalizedString' $PcName    'ExpandString'
+        Set-RegValue $KeyBinCls '(Default)'       'S7R-d Bin' 'String'
+        Write-S7 'OEM info, registered owner, This PC and Recycle Bin labels set to S7R-d.' 'OK'
+        Add-Result 'Branding' 'OK' 'OEM, owner, This PC, Recycle Bin'
+    } else { Add-Result 'Branding' 'SKIPPED' }
+
+    if (-not $SkipPcName) {
+        $pending = Get-RegVal $KeyPcName 'ComputerName'
+        $isDomain = $false
+        try { $isDomain = [bool](Get-CimInstance Win32_ComputerSystem).PartOfDomain } catch { }
+        if ($isDomain) {
+            Write-S7 'This PC is joined to a domain - the computer name was NOT changed.' 'WARN'
+            Add-Result 'PC name' 'SKIPPED' 'domain-joined'
+        } elseif ($pending -ieq $PcName) {
+            Add-Result 'PC name' 'OK' "already $PcName"
+        } elseif ($script:DryRun) {
+            Write-S7 "DRY-RUN rename computer '$pending' -> '$PcName'"
+            Add-Result 'PC name' 'DRYRUN' "$pending -> $PcName"
+        } else {
+            try {
+                if (-not $script:OldPcName) { $script:OldPcName = $pending }
+                $script:NewPcName = $PcName
+                Rename-Computer -NewName $PcName -Force -ErrorAction Stop | Out-Null
+                Write-S7 "PC name will become '$PcName' after a restart (was '$pending')." 'OK'
+                Add-Result 'PC name' 'PARTIAL' 'restart required'
+            } catch {
+                Write-S7 "PC name not changed: $($_.Exception.Message)" 'WARN'
+                Add-Result 'PC name' 'WARN' 'not changed'
+            }
+        }
+    } else { Add-Result 'PC name' 'SKIPPED' }
+
+    # ---- 11b. Start menu and account picture ---------------------------
+    Show-Step 'Start menu (S7R-d folder) and account picture'
+    if (-not $SkipStartMenu) {
+        try {
+            New-Dir $StartMenuDir
+            New-Dir (Split-Path $InstallerCopy)
+            Copy-Asset (Join-Path $PSScriptRoot 'Install-S7RdTheme.ps1') $InstallerCopy
+            $appIco = Join-Path $IconDest 'S7Rd-App.ico'
+            $psx = (Get-Process -Id $PID).Path
+            New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Wallpapers.lnk') 'explorer.exe' "`"$WallDest`"" $appIco 'S7R-d wallpapers folder'
+            New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Theme - Verify.lnk') $psx "-NoProfile -ExecutionPolicy Bypass -File `"$InstallerCopy`" -Verify" $appIco 'Check that the S7R-d theme is applied'
+            New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Theme - Uninstall.lnk') $psx "-NoProfile -ExecutionPolicy Bypass -File `"$InstallerCopy`" -Uninstall" $appIco 'Remove the S7R-d theme and restore your old settings'
+            Write-S7 "Start menu folder 'S7R-d' created (All apps > S7R-d). Right-click an item > Pin to Start." 'OK'
+            Add-Result 'Start menu folder' 'OK' 'All apps > S7R-d'
+        } catch { Write-S7 "Start menu shortcuts: $($_.Exception.Message)" 'WARN'; Add-Result 'Start menu folder' 'WARN' }
+    } else { Add-Result 'Start menu folder' 'SKIPPED' }
+    if (-not $SkipAccountPicture) {
+        try {
+            if (Set-AccountPicture -SourceDir (Join-Path $PSScriptRoot 'AccountPicture')) {
+                Write-S7 'Account picture set (shown on the Start menu, sign-in and lock screen). Microsoft accounts may sync their online picture back.' 'OK'
+                Add-Result 'Account picture' 'OK'
+            } else { Add-Result 'Account picture' 'SKIPPED' 'no files' }
+        } catch { Write-S7 "Account picture not set: $($_.Exception.Message)" 'WARN'; Add-Result 'Account picture' 'WARN' }
+    } else { Add-Result 'Account picture' 'SKIPPED' }
+
+    # ---- 12. Finalize ------------------------------------------------
     Show-Step 'Saving backup and refreshing shell'
     Export-Backup
+    Update-Cursors
     Update-ShellSettings
 }
 
@@ -1061,6 +1305,7 @@ function Invoke-Install {
 # ---------------------------------------------------------------
 $exitCode = 0
 $transcribing = $false
+try { $Host.UI.RawUI.WindowTitle = 'S7R-d | BUILT DIFFERENT - Theme Installer v' + $Version } catch { }
 try {
     if (-not $script:DryRun) {
         New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
@@ -1077,7 +1322,14 @@ try {
 
     if (-not $NoExplorerRestart -and -not $script:DryRun) {
         Write-S7 'Restarting Explorer...' 'INFO'
-        $null = Restart-SessionExplorer
+        Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 700
+        # v7: delete the icon cache so the new icons show immediately
+        Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'IconCache.db') -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Explorer') -Filter 'iconcache_*.db' -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        # Windows relaunches the shell on its own (in the user context); only fall back if it does not.
+        for ($i = 0; $i -lt 8 -and -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+        if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
     }
 
     Write-Progress -Activity 'S7R-d Theme' -Completed
@@ -1088,13 +1340,13 @@ try {
     if (-not $script:DryRun) { Write-S7 "Log: $LogFile" 'INFO' }
     if ($Uninstall) { Write-S7 'S7R-d theme removed. Sign out and in if anything still looks off.' 'OK' }
     elseif ($script:DryRun) { Write-S7 'Dry run complete - nothing was changed.' 'OK' }
-    else { Write-S7 'Your PC is now BUILT DIFFERENT. Sign out and in once to fully apply everything. Run with -Verify to check.' 'OK' }
+    else { Write-S7 'Your PC is now BUILT DIFFERENT. Restart once (PC name + sounds) to fully apply everything. Run with -Verify to check.' 'OK' }
 }
 catch {
     $exitCode = 1
     Write-Progress -Activity 'S7R-d Theme' -Completed
     Write-S7 "ERROR: $($_.Exception.Message)" 'ERR'
-    Write-S7 ("At line {0}{1}" -f $_.InvocationInfo.ScriptLineNumber, $(if ($script:DryRun) { '' } else { " | Log: $LogFile" })) 'ERR'
+    Write-S7 "At line $($_.InvocationInfo.ScriptLineNumber) | Log: $LogFile" 'ERR'
     if (-not $script:DryRun -and -not $Uninstall -and $script:BackupEntries.Count -gt 0) {
         try { Export-Backup; Write-S7 'Backup is saved - run with -Uninstall to roll back.' 'WARN' }
         catch { Write-S7 "Backup could not be saved: $($_.Exception.Message)" 'ERR' }
