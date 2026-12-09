@@ -7,6 +7,9 @@
   - The straight cuts at the shoulders are faded out softly.
 - The effect-heavy designs 23–30 (contours, halftone, glitch, shards…) are no longer in the pack.
 - Your original wallpapers are included exactly as they are, with no upscaling or sharpening.
+- **Installer:**
+  - S7R-d wallpapers from earlier versions that are no longer in the pack are removed from the installed folder, so they leave the slideshow.
+  - Fixed the 8.3.3 copy fix: when it was given a folder (Sounds, Wallpapers, Cursors) it could move the whole folder aside while a file was locked. It now always works file by file.
 
 ## 8.3.3
 - Reinstalling no longer stops with "cannot be performed on a file with a user-mapped section open". Windows keeps the sounds, cursors and icons it is using open, so files that are already up to date are now skipped. A locked file that changed is moved aside and replaced. A file that still can't be replaced only gives a warning.

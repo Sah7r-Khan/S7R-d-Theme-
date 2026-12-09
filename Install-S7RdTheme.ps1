@@ -126,7 +126,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:DryRun = [bool]$DryRun
-$Version = '8.3.3'
+$Version = '8.3.4'
 
 # ---------------------------------------------------------------
 # Constants and paths
@@ -443,6 +443,9 @@ function Copy-Asset {
     # if the file is still locked, move the old copy aside (allowed while mapped) and copy again.
     param([string]$Source, [string]$Destination)
     if ($script:DryRun) { Write-S7 "DRY-RUN copy $Source -> $Destination"; return }
+    if (Test-Path -LiteralPath $Destination -PathType Container) {
+        $Destination = Join-Path $Destination (Split-Path -Path $Source -Leaf)        # folder given: copy into it
+    }
     $leaf = Split-Path -Path $Destination -Leaf
     foreach ($stale in @(Get-ChildItem -Path ($Destination + '.old-*') -File -ErrorAction SilentlyContinue)) {
         Remove-Item -LiteralPath $stale.FullName -Force -ErrorAction SilentlyContinue      # left by an earlier run
@@ -1319,6 +1322,13 @@ function Invoke-Install {
     Show-Step 'Copying wallpapers'
     if ($wallSet.Walls.Count -gt 0 -or $wallSet.Lock) {
         New-Dir $WallDest
+        # remove S7R-d wallpapers from an earlier version that are no longer in the pack (the slideshow shows the whole folder)
+        $keep = @($wallSet.Walls | ForEach-Object { $_.Name })
+        foreach ($old in @(Get-ChildItem -LiteralPath $WallDest -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'S7Rd-*' -and $keep -notcontains $_.Name })) {
+            if ($script:DryRun) { Write-S7 "DRY-RUN remove old wallpaper $($old.Name)"; continue }
+            Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue
+            Write-S7 "Removed old wallpaper $($old.Name)" 'INFO'
+        }
         foreach ($w in $wallSet.Walls) { Copy-Asset $w.FullName $WallDest }
         Write-S7 "$($wallSet.Walls.Count) wallpaper(s) installed to $WallDest" 'OK'
         Add-Result 'Wallpaper files' 'OK' "$($wallSet.Walls.Count) image(s)"
