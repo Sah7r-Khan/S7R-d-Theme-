@@ -1,5 +1,18 @@
 # Changelog
 
+## 8.4.0
+- **No personal photo anywhere in the pack.**
+  - Wallpapers: 30 logo-only 4K designs (neon hexagon, synthwave, 3D bolt, aurora, neon rings, grid floor, giant title, circuit, lightning, equalizer, hex grid, spotlight, split panel, bokeh, glass card, nebula, light beams) in violet, magenta, indigo and royal, with 4 layouts.
+  - The earlier photo wallpapers (the 20 originals and the portrait designs) are no longer included. Reinstalling deletes them from the installed folder and from S7R-d Studio's slideshow copies.
+  - The Lively animated wallpaper no longer contains a portrait; its "Portrait visibility" setting is gone.
+- **Taskbar badge quick actions** (right-click > Quick actions):
+  - Next wallpaper (Ctrl+Alt+W): moves the Windows slideshow on, or steps through the S7R-d folder.
+  - Light mode on/off (Ctrl+Alt+D).
+  - Auto dark at night (7 PM to 7 AM), which switches only when night starts or ends, so a manual change in between is kept.
+  - Open S7R-d Studio (Ctrl+Alt+S) and Open wallpapers folder.
+  - Keyboard shortcuts can be turned off in the same menu.
+- **Faster install:** wallpapers are checked by reading only their size, not by loading each 4K picture.
+
 ## 8.3.5
 - **No more PowerShell windows:**
   - The taskbar badge, its keep-alive task, its sign-in entry and its shortcuts now start through `S7Rd-Launcher.exe`, a tiny windowless launcher compiled on your PC at install time from `TaskbarBadge/S7Rd-Launcher.cs`.

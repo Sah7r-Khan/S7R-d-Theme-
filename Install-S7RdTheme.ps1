@@ -501,7 +501,9 @@ function Test-ImageSize {
     param([string]$Path, [int]$MinWidth = 3840, [int]$MinHeight = 2160)
     try {
         Add-Type -AssemblyName System.Drawing
-        $img = [System.Drawing.Image]::FromFile($Path)
+        # header only (no full decode of a 4K picture): much faster with many wallpapers
+        $fs = [System.IO.File]::OpenRead($Path)
+        try { $img = [System.Drawing.Image]::FromStream($fs, $false, $false) } catch { $fs.Dispose(); throw }
         try {
             $leaf = Split-Path $Path -Leaf
             if ($img.Width -lt 1920 -or $img.Height -lt 1080) {
@@ -512,7 +514,7 @@ function Test-ImageSize {
                 Write-S7 ("{0} verified {1}x{2}." -f $leaf, $img.Width, $img.Height) 'OK'
             }
             return $true
-        } finally { $img.Dispose() }
+        } finally { $img.Dispose(); $fs.Dispose() }
     } catch {
         Write-S7 "Unreadable or corrupt image, skipped: $Path" 'WARN'
         return $false
@@ -1346,6 +1348,13 @@ function Invoke-Install {
             if ($script:DryRun) { Write-S7 "DRY-RUN remove old wallpaper $($old.Name)"; continue }
             Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue
             Write-S7 "Removed old wallpaper $($old.Name)" 'INFO'
+        }
+        # copies of older pictures that S7R-d Studio made for its slideshow
+        $studioSlides = Join-Path $env:LOCALAPPDATA 'S7Rd\Slideshow'
+        if (-not $script:DryRun -and (Test-Path -LiteralPath $studioSlides)) {
+            Get-ChildItem -LiteralPath $studioSlides -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like 'S7Rd-*' -and $keep -notcontains $_.Name } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
         }
         foreach ($w in $wallSet.Walls) { Copy-Asset $w.FullName $WallDest }
         Write-S7 "$($wallSet.Walls.Count) wallpaper(s) installed to $WallDest" 'OK'

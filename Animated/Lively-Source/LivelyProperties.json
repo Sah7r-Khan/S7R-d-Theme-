@@ -50,14 +50,6 @@
     "text": "Particles",
     "value": true
   },
-  "ghost": {
-    "type": "slider",
-    "text": "Portrait visibility (%)",
-    "value": 16,
-    "min": 0,
-    "max": 40,
-    "step": 1
-  },
   "accent": {
     "type": "color",
     "text": "Accent color",

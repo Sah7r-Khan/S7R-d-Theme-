@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""S7R-d wallpapers, 3840x2160: 30 clean portrait designs + 16 logo-only designs (no photo).
+"""S7R-d wallpapers, 3840x2160: 30 clean portrait designs + 30 logo-only designs (no photo).
 
 Your photo is never filtered or distorted. It is only RELIT like a studio photo
 (exposure, lifted shadows, a soft key light on the face, natural colours kept)
@@ -349,7 +349,12 @@ PLAIN = [('NeonHex', 'violet', 'stack'), ('Synthwave', 'magenta', 'center'), ('B
          ('Magazine', 'indigo', 'giant'), ('Circuit', 'magenta', 'center'), ('Lightning', 'violet', 'stack'),
          ('Equalizer', 'violet', 'center'), ('HexGrid', 'royal', 'left'), ('Spotlight', 'magenta', 'stack'),
          ('SplitPanel', 'indigo', 'left'), ('Bokeh', 'violet', 'center'), ('GlassCard', 'magenta', 'stack'),
-         ('Nebula', 'violet', 'giant')]
+         ('Nebula', 'violet', 'giant'),
+         ('Studio', 'violet', 'stack'), ('LightBeams', 'royal', 'center'), ('Bokeh', 'magenta', 'stack'),
+         ('Aurora', 'magenta', 'giant'), ('NeonHex', 'indigo', 'center'), ('Synthwave', 'indigo', 'stack'),
+         ('Lightning', 'indigo', 'giant'), ('Circuit', 'violet', 'left'), ('Equalizer', 'magenta', 'stack'),
+         ('HexGrid', 'violet', 'center'), ('Spotlight', 'royal', 'giant'), ('GridFloor', 'magenta', 'stack'),
+         ('NeonRings', 'indigo', 'center'), ('Nebula', 'magenta', 'stack')]
 
 
 class NoPhoto:
