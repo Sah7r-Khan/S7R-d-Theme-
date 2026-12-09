@@ -1,5 +1,8 @@
 # Changelog
 
+## 8.3.1
+- Account picture now works: Windows only lets SYSTEM write the account-picture registry values, so the installer writes them (and uninstall restores them) through a temporary SYSTEM task that is deleted right after. The picture files stay in `C:\ProgramData\S7Rd\AccountPicture`.
+
 ## 8.3
 - **S7R-d everywhere:**
   - "S7R-d (C:)" display label in File Explorer;

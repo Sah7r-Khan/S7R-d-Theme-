@@ -126,7 +126,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:DryRun = [bool]$DryRun
-$Version = '8.3'
+$Version = '8.3.1'
 
 # ---------------------------------------------------------------
 # Constants and paths
@@ -831,9 +831,20 @@ function Invoke-Uninstall {
 
     Show-Step 'Restoring registry from backup'
     if ($script:BackupEntries.Count -gt 0) {
+        $sysRestore = New-Object System.Collections.Generic.List[string]
         foreach ($e in $script:BackupEntries) {
             try {
                 if ($script:DryRun) { Write-S7 "DRY-RUN restore $($e.Path) [$($e.Name)]"; continue }
+                if ($e.Path -like "$KeyAcctPics\*") {
+                    # only SYSTEM may write here: collected and restored in one SYSTEM task below
+                    $kp = ConvertTo-PsLiteral $e.Path; $np = ConvertTo-PsLiteral $e.Name
+                    if ($e.Existed) {
+                        $sysRestore.Add("if (-not (Test-Path -LiteralPath $kp)) { New-Item -Path $kp | Out-Null }; New-ItemProperty -LiteralPath $kp -Name $np -Value $(ConvertTo-PsLiteral ([string]$e.Value)) -PropertyType String -Force | Out-Null")
+                    } else {
+                        $sysRestore.Add("Remove-ItemProperty -LiteralPath $kp -Name $np -ErrorAction SilentlyContinue")
+                    }
+                    continue
+                }
                 if (-not $e.Existed) {
                     if (Test-Path -LiteralPath $e.Path) {
                         if ($e.Name -eq '(Default)') {
@@ -864,6 +875,10 @@ function Invoke-Uninstall {
             } catch {
                 Write-S7 "Could not restore $($e.Path) [$($e.Name)]: $($_.Exception.Message)" 'WARN'
             }
+        }
+        if ($sysRestore.Count -gt 0) {
+            try { Invoke-AsSystem -Script ($sysRestore -join "`r`n") -Label 'restore account picture'; Write-S7 'Original account picture restored (sign out to see it).' 'OK' }
+            catch { Write-S7 "Could not restore the account picture: $($_.Exception.Message)" 'WARN' }
         }
         Write-S7 "Processed $($script:BackupEntries.Count) registry value(s)." 'OK'
         Add-Result 'Registry restore' 'OK' "$($script:BackupEntries.Count) values"
@@ -1056,6 +1071,34 @@ function Set-FileTypeIcons {
     return $n
 }
 
+# Some keys (the account-picture list) can only be written by SYSTEM, not by administrators.
+# The script runs once as a temporary SYSTEM task, which is deleted right after.
+function Invoke-AsSystem {
+    param([string]$Script, [string]$Label = 'SYSTEM task')
+    if ($script:DryRun) { Write-S7 "DRY-RUN run as SYSTEM: $Label"; return }
+    $name = 'S7Rd-System-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $dir = Join-Path $env:SystemRoot 'Temp'             # admin/SYSTEM-only location for the temp script
+    $ps1 = Join-Path $dir "$name.ps1"; $res = Join-Path $dir "$name.result"
+    $body = "`$ErrorActionPreference = 'Stop'`r`ntry {`r`n$Script`r`n'OK' | Set-Content -LiteralPath '$res' -Encoding ASCII`r`n} catch { ('ERR ' + `$_.Exception.Message) | Set-Content -LiteralPath '$res' -Encoding ASCII }"
+    Set-Content -LiteralPath $ps1 -Value $body -Encoding UTF8
+    try {
+        $sysPs = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $act = New-ScheduledTaskAction -Execute $sysPs -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$ps1`""
+        $pr  = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+        Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $act -Principal $pr -Settings $set -Force -ErrorAction Stop | Out-Null
+        Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+        for ($i = 0; $i -lt 80 -and -not (Test-Path -LiteralPath $res); $i++) { Start-Sleep -Milliseconds 250 }
+        $r = if (Test-Path -LiteralPath $res) { (Get-Content -LiteralPath $res -Raw).Trim() } else { 'ERR the SYSTEM task did not finish in 20 s' }
+        if ($r -ne 'OK') { throw ($r -replace '^ERR ', '') }
+    } finally {
+        Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $ps1, $res -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function ConvertTo-PsLiteral([string]$Text) { return "'" + ($Text -replace "'", "''") + "'" }
+
 function Set-AccountPicture {
     param([string]$SourceDir)
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -1065,7 +1108,8 @@ function Set-AccountPicture {
     if ($found -eq 0) { return $false }
     # Windows protects C:\Users\Public\AccountPictures\<SID>: try it first, otherwise use our own ProgramData folder
     # (the registry only stores a path, so any folder that every account can read works).
-    $candidates = @((Join-Path $env:PUBLIC "AccountPictures\$sid"), (Join-Path $AppRoot 'AccountPicture'))
+    # (C:\Users\Public\AccountPictures\<SID> is SYSTEM-only, so it is not tried any more.)
+    $candidates = @((Join-Path $AppRoot 'AccountPicture'))
     $dir = $null
     foreach ($cand in $candidates) {
         try {
@@ -1078,19 +1122,25 @@ function Set-AccountPicture {
         } catch { Write-S7 "Cannot write to $cand ($($_.Exception.Message)); trying next folder." 'INFO' }
     }
     if (-not $dir) { throw 'no writable folder for the account picture' }
+    # copy the files, snapshot the old values, then write all values in one SYSTEM task
+    $key = "$KeyAcctPics\$sid"
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('$k = ' + (ConvertTo-PsLiteral $key))
+    $lines.Add('if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k | Out-Null }')
     $done = 0
     foreach ($z in $sizes) {
         $src = Join-Path $SourceDir "S7Rd-Account-$z.png"
         if (-not (Test-Path -LiteralPath $src)) { continue }
         $dst = Join-Path $dir "S7Rd-Account-$z.png"
-        try {
-            Copy-Asset $src $dst
-            Set-RegValue "$KeyAcctPics\$sid" "Image$z" $dst 'String'
-            $done++
-        } catch { Write-S7 "Account picture size $z skipped: $($_.Exception.Message)" 'WARN' }
+        Copy-Asset $src $dst
+        if (-not $script:DryRun) { Save-RegSnapshot -Path $key -Name "Image$z" }
+        $lines.Add("New-ItemProperty -LiteralPath `$k -Name 'Image$z' -Value $(ConvertTo-PsLiteral $dst) -PropertyType String -Force | Out-Null")
+        $done++
     }
-    if ($done -gt 0) { Write-S7 "Account picture files: $dir" 'INFO' }
-    return ($done -gt 0)
+    if ($done -eq 0) { return $false }
+    Invoke-AsSystem -Script ($lines -join "`r`n") -Label 'account picture registry values'
+    Write-S7 "Account picture files: $dir (sign out and back in to see it everywhere)" 'INFO'
+    return $true
 }
 
 # ---------------------------------------------------------------
