@@ -65,7 +65,7 @@ Keyboard shortcuts: `Ctrl+Z` undo · `Ctrl+1`–`Ctrl+7` switch pages · `F5` re
 ```
 Every key except `Name` is optional. Only the keys present are applied. `Wallpaper` can be a full path, a file name from the gallery, or `hero`.
 
-## Installer (v8.2)
+## Installer (v8.3)
 
 Double-click **`1-Install.cmd`** (or `2-Preview-DryRun.cmd` first to see the plan without changing anything).
 
@@ -79,6 +79,18 @@ powershell -ExecutionPolicy Bypass -File .\Install-S7RdTheme.ps1            # in
 Run `Get-Help .\Install-S7RdTheme.ps1 -Full` for every option. Exit codes: `0` OK, `1` error, `2` problems found by `-Verify`.
 
 It installs wallpapers (slideshow), accent and dark mode, lock screen, a voice sound scheme, 113 icons (Recycle Bin, This PC, folders, drives, ~85 file types), 17 cursors, Windows branding, the PC name, a Start-menu folder, the account picture, and **the S7R-d taskbar badge**.
+
+**New in v8.3: S7R-d everywhere, 3D badge, new wallpapers and scenes**
+- **More of Windows says S7R-d**, all of it restored by `-Uninstall`:
+  - the system drive shows as *S7R-d (C:)* in File Explorer (only the label Explorer shows; the disk is untouched);
+  - *S7R-d Network* and *S7R-d Control Panel*, next to *S7R-d Bin* and the renamed This PC;
+  - the PC description reads *S7R-d | BUILT DIFFERENT*;
+  - a power plan named *S7R-d* (a copy of your current plan with the same settings) is made active (`-SkipPowerPlan`);
+  - right-click the desktop for **S7R-d Studio** (`-SkipDesktopMenu`).
+- **Taskbar badge v8: permanent and 3D.** A per-user scheduled task starts it at sign-in and brings it back within 5 minutes if it ever stops. New looks: *Extruded 3D* (default), *Glass pill*, *Chrome* and *Neon*. There's a *BUILT DIFFERENT* tagline layout and a 3D flip animation. Right-click > *Look* switches looks instantly. *Hide until next sign-in* hides it, and Start > S7R-d > *S7R-d Taskbar Badge* shows it again.
+- **8 new 4K wallpapers** (designs 23–30) with your portrait blended in translucently: contours, halftone, glitch hologram, nebula, constellation, neon tunnel, crystal glass, bolt monument. `Wallpaper-Source/make-s7rd-wallpapers.py <portrait.png>` renders them. The images aren't in the repo because they contain your photo.
+- **Lively wallpaper: 5 3D scenes.** Classic bolt, hex tunnel, synthwave valley, galaxy and hex wave field. Pick one in Lively's settings, have it change every few minutes, or double-click the desktop to switch.
+- Some names can't be changed safely: the Windows edition text ("Windows 11 Home/Pro") and the Microsoft account name. Changing them would need system files patched or your account edited, so the installer leaves them alone.
 
 **New in v8.2: tone-only sound scheme**
 - 27 synthesized S7R-d tones (no voices) are mapped to **66 Windows sound events**: system, sign-in, power and battery, devices, notifications, all 10 alarm and call ringtones, windows and menus, and File Explorer. Events that don't exist on a PC are skipped, so no new keys are created.
@@ -96,7 +108,7 @@ It installs wallpapers (slideshow), accent and dark mode, lock screen, a voice s
   - Elevation always uses Windows PowerShell.
   - Uninstall deletes the `(Default)` icon values it created.
 
-**Taskbar badge v7.1** (`TaskbarBadge\S7Rd-TaskbarBadge.ps1`)
+**Taskbar badge v7.1** (`TaskbarBadge\S7Rd-TaskbarBadge.ps1`, now v8.0; see above)
 - Adds `-NoStart`, a *Clock and date* live-info option, and a Start-menu shortcut to start the badge again.
 - Stop and uninstall only touch your own session.
 - Hand-edited settings can no longer crash the options window.
@@ -111,6 +123,7 @@ TaskbarBadge\             S7Rd-TaskbarBadge.ps1 + Install/Options/Preview/Reset 
 Apply-S7RdShortcutIcons.ps1, Sign-S7RdScripts.ps1   optional tools
 Animated\Lively-Source\   editable source of the Lively 3D wallpaper
 Sound-Source\            tone generator (Python)
+Wallpaper-Source\        portrait wallpaper generator (Python)
 Wallpapers\ Sounds\ Icons\ Cursors\ Branding\ AccountPicture\   assets (checked against SHA256SUMS.txt)
 ```
 

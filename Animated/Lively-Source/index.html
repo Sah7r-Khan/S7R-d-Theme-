@@ -69,7 +69,7 @@
 (function () {
   "use strict";
   var T = 8, TAU = Math.PI * 2;
-  var P = { speed: 1, accent: 0x8a2be2, particles: true, hud: true, fps: 60, audio: true };
+  var P = { speed: 1, accent: 0x8a2be2, particles: true, hud: true, fps: 60, audio: true, scene: 0, cycle: 0 };
   var qs = new URLSearchParams(location.search);
   if (qs.get("hud") === "0") document.body.classList.add("nohud");
   var MANUAL = !!window.__manual;
@@ -117,6 +117,113 @@
   var pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(arr, 3));
   var pm = new THREE.PointsMaterial({ size: 0.22, map: dotTexture(), transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xd9b8ff });
   var pts = new THREE.Points(pg, pm); scene.add(pts);
+
+  // ================= scenes =================
+  // 0 Classic (rings, grid, particles)  1 Hex tunnel  2 Synthwave terrain  3 Galaxy  4 Hex wave field
+  var ACC = new THREE.Color(0xb57cff), PINK = new THREE.Color(0xff2d9e), DEEP = new THREE.Color(0x7034d6), FACET = new THREE.Color(0xe2c8ff);
+  var classic = new THREE.Group(); rings.forEach(function (r) { classic.add(r); }); classic.add(grid); classic.add(pts); scene.add(classic);
+
+  // 1: hexagonal tunnel flying towards the viewer
+  var tunnel = new THREE.Group(), tRings = [], TN = 34; tunnel.position.y = 0.9;
+  for (var ti = 0; ti < TN; ti++) {
+    var tm = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.04, 6, 6), new THREE.MeshBasicMaterial({ color: 0xb57cff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    tm.rotation.z = Math.PI / 6; tm.userData.u = ti / TN; tRings.push(tm); tunnel.add(tm);
+  }
+  var tlp = []; for (var li = 0; li < 6; li++) { var an = li / 6 * TAU + Math.PI / 6, cx = Math.cos(an) * 4.6, cy = Math.sin(an) * 4.6; tlp.push(cx, cy, 12, cx, cy, -60); }
+  var tlg = new THREE.BufferGeometry(); tlg.setAttribute("position", new THREE.Float32BufferAttribute(tlp, 3));
+  var tLines = new THREE.LineSegments(tlg, new THREE.LineBasicMaterial({ color: 0x8a2be2, transparent: true, opacity: .45 })); tunnel.add(tLines);
+  scene.add(tunnel);
+
+  // 2: synthwave: scrolling wireframe valley under a striped sun
+  var synth = new THREE.Group();
+  var sGeo = new THREE.PlaneGeometry(80, 60, 80, 60); sGeo.rotateX(-Math.PI / 2);
+  var sPos = sGeo.attributes.position, sBase = sPos.array.slice();
+  var sMat = new THREE.MeshBasicMaterial({ color: 0xb57cff, wireframe: true, transparent: true, opacity: .6 });
+  var sMesh = new THREE.Mesh(sGeo, sMat); sMesh.position.set(0, -3.2, -18); synth.add(sMesh);
+  (function () {
+    var c = document.createElement("canvas"); c.width = c.height = 512; var g = c.getContext("2d");
+    var gr = g.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, "#ffe6ff"); gr.addColorStop(.45, "#ff5fc4"); gr.addColorStop(1, "#6a1fd0");
+    g.fillStyle = gr; g.beginPath(); g.arc(256, 256, 250, 0, TAU); g.fill();
+    g.globalCompositeOperation = "destination-out";
+    for (var k = 0; k < 9; k++) { var y = 270 + k * 26, h = 3 + k * 1.8; g.fillRect(0, y, 512, h); }
+    var sun = new THREE.Mesh(new THREE.CircleGeometry(10, 64), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, fog: false }));
+    sun.position.set(0, 4.5, -55); synth.add(sun); synth.userData.sun = sun;
+  })();
+  scene.add(synth);
+
+  // 3: spiral galaxy
+  var galaxy = new THREE.Group(), GN = 7000, gp = new Float32Array(GN * 3), gc = new Float32Array(GN * 3), gcol = new THREE.Color();
+  for (var gi = 0; gi < GN; gi++) {
+    var gr2 = Math.pow(rnd(), 1.5) * 15, arm = (gi % 3) / 3 * TAU, spin = gr2 * 0.42, sc = Math.pow(rnd(), 3) * (0.25 + gr2 * 0.12);
+    var ox = (rnd() - .5) * sc * 2, oy = (rnd() - .5) * sc * .8, oz = (rnd() - .5) * sc * 2;
+    gp[gi*3] = Math.cos(arm + spin) * gr2 + ox; gp[gi*3+1] = oy; gp[gi*3+2] = Math.sin(arm + spin) * gr2 + oz;
+    gcol.copy(FACET).lerp(DEEP, Math.min(1, gr2 / 11)); if (rnd() < .08) gcol.lerp(PINK, .7);
+    gc[gi*3] = gcol.r; gc[gi*3+1] = gcol.g; gc[gi*3+2] = gcol.b;
+  }
+  var gGeo = new THREE.BufferGeometry(); gGeo.setAttribute("position", new THREE.BufferAttribute(gp, 3)); gGeo.setAttribute("color", new THREE.BufferAttribute(gc, 3));
+  var gMat = new THREE.PointsMaterial({ size: 0.24, map: dotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  var gPts = new THREE.Points(gGeo, gMat); galaxy.add(gPts); galaxy.position.set(0, -0.2, -2); galaxy.rotation.x = 0.62; galaxy.rotation.z = 0.25;
+  scene.add(galaxy);
+
+  // 4: field of hexagonal pillars rippling outwards (bass pushes them up)
+  var hexf = new THREE.Group(), HX = 36, HZ = 22, HN = HX * HZ;
+  var hGeo = new THREE.CylinderGeometry(0.47, 0.47, 1, 6); hGeo.translate(0, 0.5, 0);
+  var hMat = new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x12042a, shininess: 60, specular: 0x8a6cc8 });
+  var hInst = new THREE.InstancedMesh(hGeo, hMat, HN), hDummy = new THREE.Object3D(), hXZ = new Float32Array(HN * 2), hCol = new THREE.Color();
+  for (var hz = 0, hi2 = 0; hz < HZ; hz++) for (var hx = 0; hx < HX; hx++, hi2++) {
+    hXZ[hi2*2] = (hx - HX / 2) * 0.84 + (hz % 2) * 0.42; hXZ[hi2*2+1] = 6 - hz * 0.73;
+    hInst.setColorAt(hi2, DEEP);
+  }
+  hexf.add(hInst); hexf.position.y = -3.9; scene.add(hexf);
+
+  var SCENES = [classic, tunnel, synth, galaxy, hexf], FOGGY = [false, true, true, false, true], cur = -1, lastSwitch = 0;
+  var fog = new THREE.Fog(0x0b0b0e, 18, 62);
+  function showScene(i) {
+    cur = ((i % SCENES.length) + SCENES.length) % SCENES.length;
+    SCENES.forEach(function (g, k) { g.visible = (k === cur); });
+    scene.fog = FOGGY[cur] ? fog : null;
+    lastSwitch = performance.now();
+  }
+  function switchScene(i) {
+    if (MANUAL || i === cur) { showScene(i); return; }
+    canvas.style.transition = "opacity .5s"; canvas.style.opacity = "0";
+    setTimeout(function () { showScene(i); canvas.style.opacity = "1"; }, 520);
+  }
+  showScene(P.scene);
+  addEventListener("dblclick", function () { switchScene(cur + 1); });
+
+  function updScenes(ts, ph, a) {
+    if (cur === 1) {
+      tunnel.rotation.z = ts * 0.08 + sx * .3;
+      for (var i = 0; i < TN; i++) {
+        var r = tRings[i], u = (r.userData.u + ts * 0.06) % 1, z = -60 + u * 72;
+        r.position.z = z; r.material.opacity = Math.min(1, u * 1.6) * Math.min(1, (12 - z) / 5) * (.55 + bass * .9);
+        r.material.color.copy(ACC).lerp(PINK, (Math.sin(u * TAU * 2 + ts) + 1) * .25);
+        r.scale.setScalar(1 + bass * .12 * Math.sin(u * 20 + ts * 4));
+      }
+    } else if (cur === 2) {
+      var scroll = ts * 5, arr2 = sPos.array, amp = 1 + bass * 1.4;
+      for (var v = 0; v < arr2.length; v += 3) {
+        var x = sBase[v], z0 = sBase[v+2], zz = z0 - Math.floor(scroll), ax = Math.abs(x);
+        var valley = Math.min(1, Math.max(0, (ax - 3.5) / 9));
+        arr2[v+1] = valley * valley * amp * (2.2 + 2.2 * Math.sin(x * .33 + zz * .27) * Math.cos(zz * .19 - x * .21)) + (ax < 3.5 ? Math.sin(zz * .8) * .05 * amp : 0);
+        arr2[v+2] = z0 + (scroll % 1);
+      }
+      sPos.needsUpdate = true;
+      sMat.color.copy(ACC).lerp(PINK, .25 + bass * .4);
+      synth.userData.sun.position.y = 4.5 + Math.sin(a) * .3;
+    } else if (cur === 3) {
+      gPts.rotation.y = ts * 0.06; galaxy.rotation.x = .62 + sy * .3; gMat.size = .24 * (1 + bass * .8);
+    } else if (cur === 4) {
+      for (var j = 0; j < HN; j++) {
+        var hx2 = hXZ[j*2], hz2 = hXZ[j*2+1], d = Math.sqrt(hx2 * hx2 + (hz2 + 2) * (hz2 + 2));
+        var w = .5 + .5 * Math.sin(d * .85 - ts * 2.4), h = .25 + 1.6 * w * w + bass * 2.2 * Math.exp(-d * .18);
+        hDummy.position.set(hx2, 0, hz2); hDummy.scale.set(1, h, 1); hDummy.updateMatrix(); hInst.setMatrixAt(j, hDummy.matrix);
+        hCol.copy(DEEP).multiplyScalar(.35).lerp(ACC, Math.min(1, h / 2.2) * .7).lerp(PINK, Math.max(0, h - 1.8) * .25); hInst.setColorAt(j, hCol);
+      }
+      hInst.instanceMatrix.needsUpdate = true; if (hInst.instanceColor) hInst.instanceColor.needsUpdate = true;
+    }
+  }
 
   // ================= 3D text =================
   var wm = document.getElementById("wm"), tag = document.getElementById("tag"), ghost = document.getElementById("ghost");
@@ -197,12 +304,14 @@
     var by = (innerWidth / innerHeight < 0.8 ? 2.6 : 1.55);
     bolt.rotation.y = a + sx * 1.1; bolt.rotation.x = Math.sin(a * 2) * .12 + sy * .5; bolt.rotation.z = Math.sin(a) * .05;
     bolt.position.y = by + Math.sin(a * 2) * .18; bolt.scale.setScalar(BASE_S * (1 + bass * .22 + kick * .12));
-    rings.forEach(function (r) { r.position.y = bolt.position.y; r.rotation.x = r.userData.base + a * r.userData.k; r.rotation.y = a * (r.userData.k % 2 ? 1 : -1); r.material.opacity = Math.min(1, r.userData.op * (1 + bass * 1.6 + (S.cpu || 0) / 150)); r.scale.setScalar(1 + bass * .08); });
+    if (cur === 0) rings.forEach(function (r) { r.position.y = bolt.position.y; r.rotation.x = r.userData.base + a * r.userData.k; r.rotation.y = a * (r.userData.k % 2 ? 1 : -1); r.material.opacity = Math.min(1, r.userData.op * (1 + bass * 1.6 + (S.cpu || 0) / 150)); r.scale.setScalar(1 + bass * .08); });
     l1.position.set(Math.cos(a) * 6, 3 + Math.sin(a * 2) * 1.5, Math.sin(a) * 6 + 2); l1.intensity = 2.4 + bass * 3;
     l2.position.set(Math.cos(a + 3.14) * 6, Math.cos(a * 3), Math.sin(a + 3.14) * 6 + 2);
     grid.position.z = (ph * 6) % 1;
-    for (var q = 0; q < N; q++) { arr[q*3] = base[q*3] + Math.sin(a * 2 + q) * .15; arr[q*3+1] = -4 + (((base[q*3+1] + 4) + ph * RANGE * sp[q]) % RANGE); arr[q*3+2] = base[q*3+2]; }
-    pg.attributes.position.needsUpdate = true; pts.visible = P.particles; pm.size = .22 * (1 + bass * .9);
+    if (cur === 0) for (var q = 0; q < N; q++) { arr[q*3] = base[q*3] + Math.sin(a * 2 + q) * .15; arr[q*3+1] = -4 + (((base[q*3+1] + 4) + ph * RANGE * sp[q]) % RANGE); arr[q*3+2] = base[q*3+2]; }
+    if (cur === 0) pg.attributes.position.needsUpdate = true; pts.visible = P.particles;
+    updScenes(ts, ph, a);
+    if (!MANUAL && P.cycle > 0 && performance.now() - lastSwitch > P.cycle * 60000) switchScene(cur + 1); pm.size = .22 * (1 + bass * .9);
     camera.position.x = sx * 1.6; camera.position.y = .6 - sy * .8; camera.lookAt(0, .9, 0);
     wm.style.transform = "translateX(-50%) perspective(1100px) rotateY(" + (Math.sin(a) * 14 + sx * 18).toFixed(2) + "deg) rotateX(" + (-sy * 8).toFixed(2) + "deg) translateY(" + (Math.sin(a * 2) * 6).toFixed(1) + "px) scale(" + (1 + bass * .04).toFixed(3) + ")";
     ghost.style.transform = (innerWidth < innerHeight ? "translateX(50%) " : "") + "translate(" + (-sx * 26).toFixed(1) + "px," + (-sy * 18).toFixed(1) + "px)";
@@ -217,7 +326,7 @@
     }
     if (!MANUAL) { if (hudOn) drawEQ(audio); } else { setBar("cpu", S.cpu); setBar("ram", S.ram); setBar("net", S.net.v, S.net.label); setBar("bat", S.bat, "82%"); drawEQ(audio); }
   }
-  window.__setTime = frame;
+  window.__setTime = frame; window.__scene = showScene;
 
   // adaptive quality: lower pixel ratio when the machine struggles
   function adapt(dt) { ftAvg += (dt - ftAvg) * .05; if (ftAvg > 26 && pr > .75) { pr = Math.max(.75, pr - .25); renderer.setPixelRatio(pr); resize(); ftAvg = 16; } }
@@ -238,7 +347,9 @@
     else if (name === "fps") P.fps = parseInt(val, 10) || 60;
     else if (name === "audio") P.audio = !!val;
     else if (name === "hud") { document.body.classList.toggle("nohud", !val); }
-    else if (name === "accent") { var c = new THREE.Color(val); l1.color.copy(c); pm.color.copy(c).lerp(new THREE.Color(0xffffff), .45); rings.forEach(function (r) { r.material.color.copy(c).lerp(new THREE.Color(0xffffff), .3); }); document.documentElement.style.setProperty("--acc", val); }
+    else if (name === "scene") { P.scene = parseInt(val, 10) || 0; switchScene(P.scene); }
+    else if (name === "cycle") { P.cycle = parseFloat(val) || 0; lastSwitch = performance.now(); }
+    else if (name === "accent") { var c = new THREE.Color(val); ACC.copy(c).lerp(new THREE.Color(0xffffff), .3); l1.color.copy(c); pm.color.copy(c).lerp(new THREE.Color(0xffffff), .45); rings.forEach(function (r) { r.material.color.copy(c).lerp(new THREE.Color(0xffffff), .3); }); document.documentElement.style.setProperty("--acc", val); }
     else if (name === "ghost") { ghost.style.opacity = (parseFloat(val) / 100).toFixed(2); }
   };
 

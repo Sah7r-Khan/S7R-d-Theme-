@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    S7R-d [BUILT DIFFERENT] - Taskbar Badge v7.1
+    S7R-d [BUILT DIFFERENT] - Taskbar Badge v8.0
     Shows the S7R-d name and bolt directly on the Windows taskbar: NO background, no box,
     only glowing text and the bolt symbol, with a full options window and live behaviour.
 
@@ -20,6 +20,11 @@
     .\S7Rd-TaskbarBadge.ps1 -Install -NoStart   # used by Install-S7RdTheme.ps1 (it starts the badge itself)
 
 .NOTES
+    v8.0: 3D looks (Extruded 3D, Glass pill, Chrome, Neon), a Tagline layout, a 3D flip animation.
+    Permanent on the taskbar: a per-user scheduled task starts the badge at sign-in and brings it
+    back within 5 minutes if it is ever closed by a crash (falls back to the Run key if Task
+    Scheduler is unavailable). "Hide until next sign-in" hides it without quitting; the Start-menu
+    shortcut "S7R-d Taskbar Badge" shows it again instantly. Errors inside the badge never close it.
     v7.1: installed automatically by the main theme installer; -NoStart; a "S7R-d Taskbar Badge"
     Start-menu shortcut to bring the badge back after closing it; stop/uninstall only touch YOUR
     session; always launched with Windows PowerShell (not ISE/VS Code); live clock option.
@@ -32,6 +37,7 @@ param(
     [switch]$ResetSettings,
     [switch]$ClickThrough,
     [switch]$NoStart,
+    [switch]$Show,
     [string]$Text,
     # v6 parameters, accepted and ignored so old shortcuts keep working
     [string]$Style,
@@ -44,6 +50,7 @@ $AppPs1       = Join-Path $AppDir 'S7Rd-TaskbarBadge.ps1'
 $SettingsFile = Join-Path $AppDir 'settings.json'
 $RunKey       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName      = 'S7Rd-TaskbarBadge'
+$TaskName     = 'S7R-d Taskbar Badge'
 $MenuDir      = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\S7R-d'
 $MenuLink     = Join-Path $MenuDir 'S7R-d Taskbar Badge Options.lnk'
 $MenuStart    = Join-Path $MenuDir 'S7R-d Taskbar Badge.lnk'
@@ -84,8 +91,59 @@ function New-BadgeShortcut([string]$Path, [string]$Extra, [string]$Desc) {
 
 function New-OptionsShortcut {
     New-BadgeShortcut $MenuLink '-Options' 'S7R-d taskbar badge options'
-    New-BadgeShortcut $MenuStart '' 'Start the S7R-d taskbar badge'
-    New-BadgeShortcut $LaunchLink '' 'Start the S7R-d taskbar badge'
+    New-BadgeShortcut $MenuStart '-Show' 'Show the S7R-d taskbar badge'
+    New-BadgeShortcut $LaunchLink '-Show' 'Show the S7R-d taskbar badge'
+}
+
+# ---- permanence: a per-user scheduled task (sign-in + 5-minute watchdog), Run key as fallback
+function Get-BadgeTask {
+    try { return (Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop) } catch { return $null }
+}
+function Register-BadgeTask {
+    try {
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $act = New-ScheduledTaskAction -Execute $HostExe -Argument (Get-HostArgs '') -WorkingDirectory $AppDir
+        $t1 = New-ScheduledTaskTrigger -AtLogOn -User $me
+        $t1.Delay = 'PT5S'                                   # let the taskbar appear first
+        try {
+            $t2 = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
+        } catch {
+            $t2 = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)
+        }
+        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+                 -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
+                 -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1) -Priority 7
+        $pr = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
+        $task = New-ScheduledTask -Action $act -Trigger @($t1, $t2) -Settings $set -Principal $pr `
+                 -Description 'Keeps the S7R-d badge on the taskbar: starts it at sign-in and restarts it if it stops. Remove with S7Rd-TaskbarBadge.ps1 -Uninstall.'
+        Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -InputObject $task -Force -ErrorAction Stop | Out-Null
+        return $true
+    } catch { return $false }
+}
+function Remove-BadgeTask {
+    try { Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop } catch { }
+}
+function Test-Autostart {
+    $t = Get-BadgeTask
+    if ($t) { return ($t.State -ne 'Disabled') }
+    return [bool](Get-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue)
+}
+function Set-Autostart([bool]$On) {
+    $t = Get-BadgeTask
+    if ($t) {
+        try { if ($On) { Enable-ScheduledTask -InputObject $t | Out-Null } else { Disable-ScheduledTask -InputObject $t | Out-Null } } catch { }
+        return
+    }
+    if ($On) { New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '')) -PropertyType String -Force | Out-Null }
+    else { Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue }
+}
+function Start-BadgeProcess {
+    # through the task when it exists, so the watchdog sees the badge as running
+    $t = Get-BadgeTask
+    if ($t -and $t.State -ne 'Disabled') {
+        try { Start-ScheduledTask -InputObject $t -ErrorAction Stop; return } catch { }
+    }
+    Start-Process -FilePath $HostExe -WindowStyle Hidden -ArgumentList (Get-HostArgs '')
 }
 
 if ($ResetSettings) {
@@ -95,12 +153,13 @@ if ($ResetSettings) {
 }
 
 if ($Uninstall) {
+    Remove-BadgeTask
     Stop-Badge
     Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue
     foreach ($l in $MenuLink, $MenuStart) { if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force -ErrorAction SilentlyContinue } }
     if ((Test-Path -LiteralPath $MenuDir) -and -not (Get-ChildItem -LiteralPath $MenuDir -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $MenuDir -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $AppDir) { Remove-Item -LiteralPath $AppDir -Recurse -Force -ErrorAction SilentlyContinue }
-    Write-Host 'S7R-d taskbar badge removed (autostart, shortcut, files and settings).' -ForegroundColor Green
+    Write-Host 'S7R-d taskbar badge removed (scheduled task, autostart, shortcuts, files and settings).' -ForegroundColor Green
     return
 }
 
@@ -111,17 +170,36 @@ if ($Install) {
     $icoSrc = Join-Path (Split-Path -Parent $PSScriptRoot) 'Icons\S7Rd-App.ico'
     if (-not (Test-Path -LiteralPath $icoSrc)) { $icoSrc = Join-Path $PSScriptRoot 'Icons\S7Rd-App.ico' }
     if (Test-Path -LiteralPath $icoSrc) { Copy-Item -LiteralPath $icoSrc -Destination (Join-Path $AppDir 'S7Rd-App.ico') -Force }
-    New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '')) -PropertyType String -Force | Out-Null
+    if (Register-BadgeTask) {
+        # the task replaces the Run key; two autostarts would race for the badge
+        Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue
+        $how = 'scheduled task "' + $TaskName + '": starts at sign-in, comes back if it ever stops'
+    } else {
+        New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '')) -PropertyType String -Force | Out-Null
+        $how = 'Run key: starts at every sign-in'
+    }
     New-OptionsShortcut
     if ($NoStart) {
-        Write-Host 'S7R-d taskbar badge installed (autostart at every sign-in).' -ForegroundColor Green
+        Write-Host ('S7R-d taskbar badge installed (' + $how + ').') -ForegroundColor Green
         return
     }
-    Start-Process -FilePath $HostExe -WindowStyle Hidden -ArgumentList (Get-HostArgs '')
-    Write-Host 'S7R-d taskbar badge installed. It starts now and at every sign-in.' -ForegroundColor Green
+    Start-BadgeProcess
+    Write-Host ('S7R-d taskbar badge installed and started (' + $how + ').') -ForegroundColor Green
     Write-Host 'Options: double-click the badge, or Start menu > S7R-d > "S7R-d Taskbar Badge Options".' -ForegroundColor DarkGray
     Write-Host 'Remove completely: -Uninstall' -ForegroundColor DarkGray
     return
+}
+
+if ($Show -and (Test-Path -LiteralPath $AppPs1) -and ($PSCommandPath -eq $AppPs1)) {
+    $shown = $false
+    try { $ev = [System.Threading.EventWaitHandle]::OpenExisting('Local\S7Rd-TaskbarBadge-Show'); [void]$ev.Set(); $shown = $true } catch { }
+    if (-not $shown) {
+        $t = Get-BadgeTask
+        if ($t -and $t.State -ne 'Disabled') {
+            try { Start-ScheduledTask -InputObject $t -ErrorAction Stop; return } catch { }
+        }
+    } else { return }
+    # no task (or disabled): fall through and run the badge in this process
 }
 
 # =====================================================================  RUN MODE
@@ -130,10 +208,14 @@ $mutex = New-Object System.Threading.Mutex($true, 'Local\S7Rd-TaskbarBadge', [re
 if (-not $createdNew) {
     if ($Options) {
         try { $evt = [System.Threading.EventWaitHandle]::OpenExisting('Local\S7Rd-TaskbarBadge-Options'); [void]$evt.Set() } catch { }
+    } elseif ($Show) {
+        try { $evt = [System.Threading.EventWaitHandle]::OpenExisting('Local\S7Rd-TaskbarBadge-Show'); [void]$evt.Set() } catch { }
     }
     return
 }
 $script:optEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Local\S7Rd-TaskbarBadge-Options')
+$script:showEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Local\S7Rd-TaskbarBadge-Show')
+$script:userHidden = $false
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms
@@ -206,10 +288,10 @@ try { if (-not [S7Win]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [void][S7
 
 # ------------------------------------------------------------------ settings
 $script:Defaults = [ordered]@{
-    Style = 'BoltText'; Text = 'S7R-d'; FontSize = 17
+    Style = 'BoltText'; Finish = '3D'; Text = 'S7R-d'; FontSize = 17
     Color = 'Accent'; CustomHex = '#B57CFF'; Opacity = 100
     Glow = $true; GlowStrength = 60
-    Animation = 'Both'
+    Animation = 'All'
     Position = 'Start'; OffsetX = 14; OffsetY = 0
     Metrics = 'Off'
     AutoContrast = $true; HideFullscreen = $true; ClickThrough = $false; Tooltip = $true
@@ -275,27 +357,77 @@ $badgeXaml = @'
         SizeToContent="WidthAndHeight" UseLayoutRounding="True" SnapsToDevicePixels="True"
         Title="S7R-d Taskbar Badge">
   <Grid x:Name="Root" Background="#01000000">
-    <StackPanel x:Name="Content" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,6,12,6">
-      <StackPanel.Effect>
+    <Border x:Name="Plate" Margin="4,3,4,3" CornerRadius="15" BorderThickness="1" Visibility="Collapsed"/>
+    <Grid x:Name="Stage" VerticalAlignment="Center" Margin="14,6,14,6">
+      <Grid.Effect>
         <DropShadowEffect x:Name="Fx" Color="#FF9A5CFF" BlurRadius="12" ShadowDepth="0" Opacity="0.6"/>
-      </StackPanel.Effect>
-      <Viewbox x:Name="BoltBox" Height="24" Margin="0,0,7,0" VerticalAlignment="Center">
-        <Canvas Width="14" Height="22">
-          <Path x:Name="Bolt" Data="M 9,0 L 1,12 L 6,12 L 3.5,22 L 13,8 L 7.5,8 Z" StrokeLineJoin="Round"/>
-        </Canvas>
-      </Viewbox>
-      <StackPanel Orientation="Vertical" VerticalAlignment="Center">
-        <TextBlock x:Name="Label" FontFamily="Segoe UI Variable Display, Segoe UI" FontWeight="Bold" FontSize="17"/>
-        <TextBlock x:Name="Metric" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="10" Margin="1,-1,0,0" Visibility="Collapsed"/>
+      </Grid.Effect>
+      <Grid x:Name="DepthHost" IsHitTestVisible="False"/>
+      <StackPanel x:Name="Content" Orientation="Horizontal" VerticalAlignment="Center">
+        <Viewbox x:Name="BoltBox" Height="24" Margin="0,0,7,0" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+          <Canvas Width="14" Height="22">
+            <Path x:Name="Bolt" Data="M 9,0 L 1,12 L 6,12 L 3.5,22 L 13,8 L 7.5,8 Z" StrokeLineJoin="Round"/>
+          </Canvas>
+        </Viewbox>
+        <StackPanel Orientation="Vertical" VerticalAlignment="Center">
+          <TextBlock x:Name="Label" FontFamily="Segoe UI Variable Display, Segoe UI" FontWeight="Bold" FontSize="17"/>
+          <TextBlock x:Name="Metric" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="10" Margin="1,-1,0,0" Visibility="Collapsed"/>
+        </StackPanel>
       </StackPanel>
-    </StackPanel>
+    </Grid>
   </Grid>
 </Window>
 '@
 
 $script:win = [System.Windows.Markup.XamlReader]::Parse($badgeXaml)
 $script:ui = @{}
-foreach ($n in 'Root', 'Content', 'Fx', 'BoltBox', 'Bolt', 'Label', 'Metric') { $script:ui[$n] = $script:win.FindName($n) }
+foreach ($n in 'Root', 'Plate', 'Stage', 'DepthHost', 'Content', 'Fx', 'BoltBox', 'Bolt', 'Label', 'Metric') { $script:ui[$n] = $script:win.FindName($n) }
+
+# one shared transform: the front bolt and every extrusion layer flip together (3D flip animation)
+$script:flip = New-Object System.Windows.Media.ScaleTransform(1, 1)
+$script:ui.BoltBox.RenderTransform = $script:flip
+
+# extrusion layer: same layout as the front face, drawn darker and offset down-right
+$depthXaml = @'
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Orientation="Horizontal" VerticalAlignment="Center">
+  <Viewbox Height="24" Margin="0,0,7,0" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+    <Canvas Width="14" Height="22"><Path Data="M 9,0 L 1,12 L 6,12 L 3.5,22 L 13,8 L 7.5,8 Z" StrokeLineJoin="Round"/></Canvas>
+  </Viewbox>
+  <StackPanel Orientation="Vertical" VerticalAlignment="Center">
+    <TextBlock FontFamily="Segoe UI Variable Display, Segoe UI" FontWeight="Bold" FontSize="17"/>
+    <TextBlock FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="10" Margin="1,-1,0,0" Visibility="Collapsed" Foreground="Transparent"/>
+  </StackPanel>
+</StackPanel>
+'@
+$script:depth = @()
+
+function Update-Depth([int[]]$col, [bool]$on) {
+    $ui = $script:ui
+    $host_ = $ui.DepthHost
+    if (-not $on) { $host_.Children.Clear(); $script:depth = @(); return }
+    $n = 5
+    if ($script:depth.Count -ne $n) {
+        $host_.Children.Clear(); $script:depth = @()
+        for ($i = $n; $i -ge 1; $i--) {
+            $l = [System.Windows.Markup.XamlReader]::Parse($depthXaml)
+            [void]$host_.Children.Add($l)
+            $script:depth += , @($i, $l)
+        }
+    }
+    $k = [double]$script:S.FontSize / 17.0
+    foreach ($d in $script:depth) {
+        $i = $d[0]; $l = $d[1]
+        $vb = $l.Children[0]; $tx = $l.Children[1].Children[0]; $mt = $l.Children[1].Children[1]
+        $l.RenderTransform = New-Object System.Windows.Media.TranslateTransform((0.42 * $i * $k), (0.62 * $i * $k))
+        $shade = Mix $col @(0, 0, 0) (0.38 + 0.09 * $i)
+        $br = New-Solid $shade
+        $vb.Child.Children[0].Fill = $br
+        $vb.Height = $ui.BoltBox.Height; $vb.Margin = $ui.BoltBox.Margin; $vb.Visibility = $ui.BoltBox.Visibility
+        $vb.RenderTransform = $script:flip
+        $tx.Text = $ui.Label.Text; $tx.FontSize = $ui.Label.FontSize; $tx.Visibility = $ui.Label.Visibility; $tx.Foreground = $br
+        $mt.FontSize = $ui.Metric.FontSize; $mt.Visibility = $ui.Metric.Visibility; $mt.Text = $ui.Metric.Text
+    }
+}
 
 $script:tt = $null
 $script:paused = $false
@@ -330,6 +462,9 @@ function Update-Look {
         $glowAlpha = 0.45
     } else { $glowAlpha = 1.0 }
 
+    $finish = [string]$S.Finish
+    if ($finish -notin @('3D', 'Glass', 'Chrome', 'Neon')) { $finish = '3D' }
+
     # text brush: soft gradient with a highlight band that the shimmer animation slides across
     $g = New-Object System.Windows.Media.LinearGradientBrush
     $g.StartPoint = New-Object System.Windows.Point(0, 0)
@@ -341,6 +476,16 @@ function Update-Look {
     [void]$g.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col $mainC), 1.0)))
     $script:tt = New-Object System.Windows.Media.TranslateTransform(-1.5, 0)
     $g.RelativeTransform = $script:tt
+    if ($finish -eq 'Chrome') {
+        # polished metal: bright top, dark horizon line, coloured bounce light at the bottom
+        $g = New-Object System.Windows.Media.LinearGradientBrush
+        $g.StartPoint = New-Object System.Windows.Point(0, 0)
+        $g.EndPoint = New-Object System.Windows.Point(0, 1)
+        foreach ($st in @(@($hi, 0.0), @((Mix $mainC @(255, 255, 255) 0.5), 0.38), @((Mix $glowC @(0, 0, 0) 0.45), 0.52), @($mainC, 0.72), @((Mix $hi $glowC 0.3), 1.0))) {
+            [void]$g.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col $st[0]), $st[1])))
+        }
+        $script:tt = $null
+    }
     $ui.Label.Foreground = $g
 
     # bolt brush: vertical white -> colour
@@ -350,6 +495,11 @@ function Update-Look {
     [void]$bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col $hi), 0.0)))
     [void]$bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col $mainC), 1.0)))
     $ui.Bolt.Fill = $bg
+    if ($finish -eq 'Chrome') { $ui.Bolt.Fill = $g }
+    if ($finish -eq 'Neon') {
+        # neon tube: bright core with a thin coloured rim
+        $ui.Bolt.Stroke = (New-Solid $glowC); $ui.Bolt.StrokeThickness = 0.9
+    } else { $ui.Bolt.Stroke = $null; $ui.Bolt.StrokeThickness = 0 }
     $ui.Metric.Foreground = (New-Solid (Mix $mainC @(255, 255, 255) 0.1) 215)
 
     $ui.Label.Text = [string]$S.Text
@@ -362,7 +512,31 @@ function Update-Look {
         'BoltOnly' { $ui.BoltBox.Visibility = 'Visible'; $ui.Label.Visibility = 'Collapsed'; $ui.BoltBox.Margin = '0,0,0,0' }
         default    { $ui.BoltBox.Visibility = 'Visible'; $ui.Label.Visibility = 'Visible'; $ui.BoltBox.Margin = '0,0,7,0' }
     }
-    if ($S.Metrics -eq 'Off') { $ui.Metric.Visibility = 'Collapsed' } else { $ui.Metric.Visibility = 'Visible' }
+    if ($S.Metrics -ne 'Off') { $ui.Metric.Visibility = 'Visible' }
+    elseif ($S.Style -eq 'Tagline') {
+        $ui.Metric.Visibility = 'Visible'; $ui.Metric.Text = 'BUILT DIFFERENT'
+        $ui.Metric.FontSize = [Math]::Max(7, [Math]::Round([double]$S.FontSize * 0.44))
+    } else { $ui.Metric.Visibility = 'Collapsed' }
+
+    # finish: extrusion layers (3D, Glass, Chrome) and the frosted glass plate
+    Update-Depth $glowC ($finish -ne 'Neon')
+    if ($finish -eq 'Glass') {
+        $pl = New-Object System.Windows.Media.LinearGradientBrush
+        $pl.StartPoint = New-Object System.Windows.Point(0, 0)
+        $pl.EndPoint = New-Object System.Windows.Point(0, 1)
+        [void]$pl.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col (Mix $glowC @(255, 255, 255) 0.55) 92), 0.0)))
+        [void]$pl.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col $glowC 46), 0.5)))
+        [void]$pl.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col (Mix $glowC @(0, 0, 0) 0.6) 120), 1.0)))
+        $ui.Plate.Background = $pl
+        $rim = New-Object System.Windows.Media.LinearGradientBrush
+        $rim.StartPoint = New-Object System.Windows.Point(0, 0)
+        $rim.EndPoint = New-Object System.Windows.Point(0, 1)
+        [void]$rim.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col @(255, 255, 255) 150), 0.0)))
+        [void]$rim.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col $glowC 90), 0.6)))
+        [void]$rim.GradientStops.Add((New-Object System.Windows.Media.GradientStop((New-Col $glowC 30), 1.0)))
+        $ui.Plate.BorderBrush = $rim
+        $ui.Plate.Visibility = 'Visible'
+    } else { $ui.Plate.Visibility = 'Collapsed' }
 
     # glow
     $fx = $ui.Fx
@@ -372,9 +546,9 @@ function Update-Look {
         $fx.Color = New-Col $glowC
         $fx.Opacity = [Math]::Min(1.0, (0.25 + 0.75 * $str) * $glowAlpha)
         $fx.BlurRadius = 5 + 16 * $str
-        $ui.Content.Effect = $fx
+        $ui.Stage.Effect = $fx
     } else {
-        $ui.Content.Effect = $null
+        $ui.Stage.Effect = $null
     }
 
     $script:win.Opacity = [Math]::Max(0.3, [Math]::Min(1.0, [double]$S.Opacity / 100.0))
@@ -401,8 +575,9 @@ function Start-Animations {
     $fx = $script:ui.Fx
     $fx.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, $null)
     $script:ui.Bolt.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+    $script:flip.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $null)
     if ($script:paused -or $S.Animation -eq 'None') { return }
-    if (($S.Animation -eq 'Both' -or $S.Animation -eq 'Pulse') -and $S.Glow) {
+    if (($S.Animation -in @('All', 'Both', 'Pulse')) -and $S.Glow) {
         try {
             $base = 5 + 16 * ([double]$S.GlowStrength / 100.0)
             $a = New-Object System.Windows.Media.Animation.DoubleAnimation(($base * 0.55), ($base * 1.35), [TimeSpan]::FromSeconds(1.7))
@@ -411,7 +586,7 @@ function Start-Animations {
             $fx.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, $a)
         } catch { }
     }
-    if ($S.Animation -eq 'Both' -or $S.Animation -eq 'Pulse') {
+    if ($S.Animation -in @('All', 'Both', 'Pulse')) {
         try {
             $b = New-Object System.Windows.Media.Animation.DoubleAnimation(0.72, 1.0, [TimeSpan]::FromSeconds(1.2))
             $b.AutoReverse = $true
@@ -425,11 +600,20 @@ function Start-Animations {
 function Invoke-Sweep {
     if ($script:paused) { return }
     $an = $script:S.Animation
-    if (($an -eq 'Both' -or $an -eq 'Shimmer') -and $script:tt) {
+    if (($an -in @('All', 'Both', 'Shimmer')) -and $script:tt) {
         try {
             $sw = New-Object System.Windows.Media.Animation.DoubleAnimation(-1.5, 1.5, [TimeSpan]::FromMilliseconds(1300))
             $sw.EasingFunction = New-Object System.Windows.Media.Animation.QuadraticEase
             $script:tt.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $sw)
+        } catch { }
+    }
+    if ($an -in @('All', 'Flip')) {
+        # 3D coin flip of the bolt around its vertical axis
+        try {
+            $fl = New-Object System.Windows.Media.Animation.DoubleAnimation(1.0, -1.0, [TimeSpan]::FromMilliseconds(420))
+            $fl.AutoReverse = $true
+            $fl.EasingFunction = New-Object System.Windows.Media.Animation.SineEase
+            $script:flip.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $fl)
         } catch { }
     }
 }
@@ -507,6 +691,7 @@ function Update-Metrics {
     if ($S.Metrics -eq 'CPU') { $script:ui.Metric.Text = ('CPU ' + $cpu + '%') }
     elseif ($S.Metrics -eq 'CPU+RAM') { $script:ui.Metric.Text = ('CPU ' + $cpu + '%  RAM ' + $ram + '%') }
     elseif ($S.Metrics -eq 'Clock') { $script:ui.Metric.Text = (Get-Date -Format 'HH:mm  ddd d MMM') }
+    foreach ($d in $script:depth) { $d[1].Children[1].Children[1].Text = $script:ui.Metric.Text }
     if ($script:tip) {
         $script:tip.Content = ('S7R-d  |  BUILT DIFFERENT' + "`n" + 'CPU ' + $cpu + '%   RAM ' + $ram + '%' + "`n" + (Get-Date -Format 'ddd d MMM  HH:mm') + "`n" + 'Double-click: options   Right-click: menu')
     }
@@ -524,11 +709,21 @@ $miMet.Add_Click({
     if ($this.IsChecked) { $script:S.Metrics = 'CPU+RAM' } else { $script:S.Metrics = 'Off' }
     Save-Settings; Update-Look; Update-Metrics
 })
-$miExit = New-Object System.Windows.Controls.MenuItem; $miExit.Header = 'Close badge (returns at next sign-in)'
-$miExit.Add_Click({ $script:win.Close() })
-[void]$menu.Items.Add($miTitle); [void]$menu.Items.Add($miOpt); [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
+$miLook = New-Object System.Windows.Controls.MenuItem; $miLook.Header = 'Look'
+$script:lookItems = @()
+foreach ($pair in @(@('3D', 'Extruded 3D'), @('Glass', 'Glass pill'), @('Chrome', 'Chrome'), @('Neon', 'Neon (flat glow)'))) {
+    $mi = New-Object System.Windows.Controls.MenuItem; $mi.Header = $pair[1]; $mi.Tag = $pair[0]; $mi.IsCheckable = $true
+    $mi.Add_Click({ $script:S.Finish = [string]$this.Tag; Save-Settings; Update-Look; Update-Metrics })
+    [void]$miLook.Items.Add($mi); $script:lookItems += $mi
+}
+$miExit = New-Object System.Windows.Controls.MenuItem; $miExit.Header = 'Hide until next sign-in'
+$miExit.Add_Click({ $script:userHidden = $true; $script:win.Visibility = 'Hidden' })
+[void]$menu.Items.Add($miTitle); [void]$menu.Items.Add($miOpt); [void]$menu.Items.Add($miLook); [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
 [void]$menu.Items.Add($miPause); [void]$menu.Items.Add($miMet); [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator)); [void]$menu.Items.Add($miExit)
-$menu.Add_Opened({ $miMet.IsChecked = ($script:S.Metrics -ne 'Off') })
+$menu.Add_Opened({
+    $miMet.IsChecked = ($script:S.Metrics -ne 'Off')
+    foreach ($mi in $script:lookItems) { $mi.IsChecked = ([string]$mi.Tag -eq [string]$script:S.Finish) }
+})
 $script:win.ContextMenu = $menu
 $script:win.Add_MouseDoubleClick({ Show-Options })
 
@@ -561,11 +756,15 @@ $optXaml = @'
       <Grid Margin="0,6,0,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="130"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
-          <RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/>
+          <RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/>
         </Grid.RowDefinitions>
         <TextBlock Grid.Row="0" Text="Layout" VerticalAlignment="Center"/>
         <ComboBox x:Name="cbStyle" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" Height="24">
-          <ComboBoxItem Content="Bolt + text"/><ComboBoxItem Content="Text only"/><ComboBoxItem Content="Bolt only"/>
+          <ComboBoxItem Content="Bolt + text"/><ComboBoxItem Content="Text only"/><ComboBoxItem Content="Bolt only (chip)"/><ComboBoxItem Content="Bolt + text + BUILT DIFFERENT"/>
+        </ComboBox>
+        <TextBlock Grid.Row="6" Text="Look" VerticalAlignment="Center"/>
+        <ComboBox x:Name="cbFinish" Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Height="24">
+          <ComboBoxItem Content="Extruded 3D"/><ComboBoxItem Content="Glass pill (3D on frosted glass)"/><ComboBoxItem Content="Chrome (polished 3D metal)"/><ComboBoxItem Content="Neon (flat glow)"/>
         </ComboBox>
         <TextBlock Grid.Row="1" Text="Text" VerticalAlignment="Center"/>
         <TextBox x:Name="tbText" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Height="24" MaxLength="14" VerticalContentAlignment="Center"/>
@@ -593,7 +792,7 @@ $optXaml = @'
         </Grid.RowDefinitions>
         <TextBlock Grid.Row="0" Text="Animation" VerticalAlignment="Center"/>
         <ComboBox x:Name="cbAnim" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" Height="24">
-          <ComboBoxItem Content="Shimmer + pulse"/><ComboBoxItem Content="Shimmer only"/><ComboBoxItem Content="Pulse only"/><ComboBoxItem Content="None (static)"/>
+          <ComboBoxItem Content="Everything (shimmer, pulse, 3D flip)"/><ComboBoxItem Content="Shimmer + pulse"/><ComboBoxItem Content="Shimmer only"/><ComboBoxItem Content="Pulse only"/><ComboBoxItem Content="3D flip only"/><ComboBoxItem Content="None (static)"/>
         </ComboBox>
         <TextBlock Grid.Row="1" Text="Position" VerticalAlignment="Center"/>
         <ComboBox x:Name="cbPos" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Height="24">
@@ -616,7 +815,7 @@ $optXaml = @'
       <CheckBox x:Name="chFull" Content="Hide while a full-screen app or game is running" Margin="0,5,0,0"/>
       <CheckBox x:Name="chTip" Content="Show tooltip with live CPU / RAM and time" Margin="0,5,0,0"/>
       <CheckBox x:Name="chThru" Content="Click-through (no menu; open options from the Start menu)" Margin="0,5,0,0"/>
-      <CheckBox x:Name="chStart" Content="Start with Windows" Margin="0,5,0,0"/>
+      <CheckBox x:Name="chStart" Content="Keep on the taskbar permanently (start at sign-in, come back if closed)" Margin="0,5,0,0"/>
 
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
         <Button x:Name="btReset" Content="Reset to defaults" Padding="14,5" Margin="0,0,8,0"/>
@@ -653,14 +852,15 @@ function Get-Idx([hashtable]$Map, $Value) {
 function Sync-OptionsUi {
     $S = $script:S; $o = $script:o
     $script:loading = $true
-    $o.cbStyle.SelectedIndex = Get-Idx @{ BoltText = 0; TextOnly = 1; BoltOnly = 2 } $S.Style
+    $o.cbStyle.SelectedIndex = Get-Idx @{ BoltText = 0; TextOnly = 1; BoltOnly = 2; Tagline = 3 } $S.Style
+    $o.cbFinish.SelectedIndex = Get-Idx @{ '3D' = 0; Glass = 1; Chrome = 2; Neon = 3 } $S.Finish
     $o.tbText.Text = [string]$S.Text
     $o.slSize.Value = [double]$S.FontSize; $o.lbSize.Text = [string][int]$S.FontSize
     $o.cbColor.SelectedIndex = Get-Idx @{ Accent = 0; Violet = 1; White = 2; Custom = 3 } $S.Color
     $o.tbHex.Text = [string]$S.CustomHex; $o.tbHex.IsEnabled = ($S.Color -eq 'Custom')
     $o.slOpacity.Value = [double]$S.Opacity; $o.lbOpacity.Text = ([string][int]$S.Opacity + '%')
     $o.chGlow.IsChecked = [bool]$S.Glow; $o.slGlow.Value = [double]$S.GlowStrength; $o.lbGlow.Text = ([string][int]$S.GlowStrength + '%'); $o.slGlow.IsEnabled = [bool]$S.Glow
-    $o.cbAnim.SelectedIndex = Get-Idx @{ Both = 0; Shimmer = 1; Pulse = 2; None = 3 } $S.Animation
+    $o.cbAnim.SelectedIndex = Get-Idx @{ All = 0; Both = 1; Shimmer = 2; Pulse = 3; Flip = 4; None = 5 } $S.Animation
     $o.cbPos.SelectedIndex = Get-Idx @{ Start = 0; Left = 1; Right = 2 } $S.Position
     $o.slOffX.Value = [double]$S.OffsetX; $o.lbOffX.Text = [string][int]$S.OffsetX
     $o.slOffY.Value = [double]$S.OffsetY; $o.lbOffY.Text = [string][int]$S.OffsetY
@@ -669,7 +869,7 @@ function Sync-OptionsUi {
     $o.chFull.IsChecked = [bool]$S.HideFullscreen
     $o.chTip.IsChecked = [bool]$S.Tooltip
     $o.chThru.IsChecked = [bool]$S.ClickThrough
-    $o.chStart.IsChecked = [bool](Get-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue)
+    $o.chStart.IsChecked = (Test-Autostart)
     $o.chStart.IsEnabled = (Test-Path -LiteralPath $AppPs1)
     $script:loading = $false
 }
@@ -678,14 +878,15 @@ function Show-Options {
     if ($script:optWin) { try { $script:optWin.Activate(); return } catch { $script:optWin = $null } }
     $w = [System.Windows.Markup.XamlReader]::Parse($optXaml)
     $o = @{}
-    foreach ($n in 'cbStyle', 'tbText', 'slSize', 'lbSize', 'cbColor', 'tbHex', 'slOpacity', 'lbOpacity', 'chGlow', 'slGlow', 'lbGlow', 'cbAnim', 'cbPos', 'slOffX', 'lbOffX', 'slOffY', 'lbOffY', 'cbMet', 'chContrast', 'chFull', 'chTip', 'chThru', 'chStart', 'btReset', 'btClose') {
+    foreach ($n in 'cbStyle', 'cbFinish', 'tbText', 'slSize', 'lbSize', 'cbColor', 'tbHex', 'slOpacity', 'lbOpacity', 'chGlow', 'slGlow', 'lbGlow', 'cbAnim', 'cbPos', 'slOffX', 'lbOffX', 'slOffY', 'lbOffY', 'cbMet', 'chContrast', 'chFull', 'chTip', 'chThru', 'chStart', 'btReset', 'btClose') {
         $o[$n] = $w.FindName($n)
     }
     $script:o = $o
     $script:optWin = $w
     Sync-OptionsUi
 
-    $o.cbStyle.Add_SelectionChanged({ if ($script:o.cbStyle.SelectedIndex -ge 0) { Set-Setting 'Style' (@('BoltText', 'TextOnly', 'BoltOnly')[$script:o.cbStyle.SelectedIndex]) } })
+    $o.cbStyle.Add_SelectionChanged({ if ($script:o.cbStyle.SelectedIndex -ge 0) { Set-Setting 'Style' (@('BoltText', 'TextOnly', 'BoltOnly', 'Tagline')[$script:o.cbStyle.SelectedIndex]) } })
+    $o.cbFinish.Add_SelectionChanged({ if ($script:o.cbFinish.SelectedIndex -ge 0) { Set-Setting 'Finish' (@('3D', 'Glass', 'Chrome', 'Neon')[$script:o.cbFinish.SelectedIndex]) } })
     $o.tbText.Add_TextChanged({ $t = $script:o.tbText.Text; if ($t.Trim().Length -gt 0) { Set-Setting 'Text' $t } })
     $o.slSize.Add_ValueChanged({ $script:o.lbSize.Text = [string][int]$script:o.slSize.Value; Set-Setting 'FontSize' ([int]$script:o.slSize.Value) })
     $o.cbColor.Add_SelectionChanged({
@@ -696,7 +897,7 @@ function Show-Options {
     $o.slOpacity.Add_ValueChanged({ $script:o.lbOpacity.Text = ([string][int]$script:o.slOpacity.Value + '%'); Set-Setting 'Opacity' ([int]$script:o.slOpacity.Value) })
     $o.chGlow.Add_Click({ $script:o.slGlow.IsEnabled = [bool]$script:o.chGlow.IsChecked; Set-Setting 'Glow' ([bool]$script:o.chGlow.IsChecked) })
     $o.slGlow.Add_ValueChanged({ $script:o.lbGlow.Text = ([string][int]$script:o.slGlow.Value + '%'); Set-Setting 'GlowStrength' ([int]$script:o.slGlow.Value) })
-    $o.cbAnim.Add_SelectionChanged({ if ($script:o.cbAnim.SelectedIndex -ge 0) { Set-Setting 'Animation' (@('Both', 'Shimmer', 'Pulse', 'None')[$script:o.cbAnim.SelectedIndex]) } })
+    $o.cbAnim.Add_SelectionChanged({ if ($script:o.cbAnim.SelectedIndex -ge 0) { Set-Setting 'Animation' (@('All', 'Both', 'Shimmer', 'Pulse', 'Flip', 'None')[$script:o.cbAnim.SelectedIndex]) } })
     $o.cbPos.Add_SelectionChanged({ if ($script:o.cbPos.SelectedIndex -ge 0) { Set-Setting 'Position' (@('Start', 'Left', 'Right')[$script:o.cbPos.SelectedIndex]) } })
     $o.slOffX.Add_ValueChanged({ $script:o.lbOffX.Text = [string][int]$script:o.slOffX.Value; Set-Setting 'OffsetX' ([int]$script:o.slOffX.Value) })
     $o.slOffY.Add_ValueChanged({ $script:o.lbOffY.Text = [string][int]$script:o.slOffY.Value; Set-Setting 'OffsetY' ([int]$script:o.slOffY.Value) })
@@ -705,12 +906,7 @@ function Show-Options {
     $o.chFull.Add_Click({ Set-Setting 'HideFullscreen' ([bool]$script:o.chFull.IsChecked) })
     $o.chTip.Add_Click({ Set-Setting 'Tooltip' ([bool]$script:o.chTip.IsChecked) })
     $o.chThru.Add_Click({ Set-Setting 'ClickThrough' ([bool]$script:o.chThru.IsChecked) })
-    $o.chStart.Add_Click({
-        if ($script:o.chStart.IsChecked) {
-            $cmd = '"' + $HostExe + '" ' + (Get-HostArgs '')
-            New-ItemProperty -Path $RunKey -Name $RunName -Value $cmd -PropertyType String -Force | Out-Null
-        } else { Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue }
-    })
+    $o.chStart.Add_Click({ Set-Autostart ([bool]$script:o.chStart.IsChecked) })
     $o.btReset.Add_Click({
         foreach ($k in $script:Defaults.Keys) { $script:S[$k] = $script:Defaults[$k] }
         Sync-OptionsUi; Update-Look; Update-Metrics; Save-Settings
@@ -743,8 +939,10 @@ $script:win.Add_ContentRendered({
     $script:fast.Interval = [TimeSpan]::FromMilliseconds(250)
     $script:fast.Add_Tick({
         try {
+            if ($script:showEvent.WaitOne(0)) { $script:userHidden = $false; $script:lastRect = $null }
+            if ($script:optEvent.WaitOne(0)) { $script:userHidden = $false; Show-Options }
             $state = [S7Win]::Quns()
-            $hide = ($script:S.HideFullscreen -and $state -ge 2 -and $state -le 4)
+            $hide = $script:userHidden -or ($script:S.HideFullscreen -and $state -ge 2 -and $state -le 4)
             if (-not $hide -and [S7Win]::TaskbarAutoHide()) {
                 $tbp = [S7Win]::Taskbar()
                 if ($tbp -and (([Math]::Abs($tbp[3] - $tbp[1]) -lt 12) -or ([Math]::Abs($tbp[2] - $tbp[0]) -lt 12))) { $hide = $true }
@@ -755,7 +953,6 @@ $script:win.Add_ContentRendered({
                 if ($script:win.Visibility -ne 'Visible') { $script:win.Visibility = 'Visible'; $script:lastRect = $null }
                 Update-Placement
             }
-            if ($script:optEvent.WaitOne(0)) { Show-Options }
         } catch { }
     })
     $script:fast.Start()
@@ -786,5 +983,7 @@ $script:win.Add_Closed({ try { Save-Settings } catch { } })
 
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = 'OnMainWindowClose'
+# a failure inside any handler must never take the badge off the taskbar
+$app.Add_DispatcherUnhandledException({ param($sender, $e) $e.Handled = $true })
 [void]$app.Run($script:win)
 try { $mutex.ReleaseMutex() } catch { }

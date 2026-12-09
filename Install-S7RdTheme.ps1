@@ -64,6 +64,8 @@
 .PARAMETER VoiceSounds          Use the older voice clips ("S7R-d. Built different.") instead of tones where available.
 .PARAMETER NoUiSounds           Leave window open/close/minimise, menu and Explorer navigation clicks silent.
 .PARAMETER SkipTaskbarBadge     Do not install the S7R-d taskbar badge (TaskbarBadge\S7Rd-TaskbarBadge.ps1).
+.PARAMETER SkipPowerPlan        Do not create the "S7R-d" power plan (a copy of your current plan, made active).
+.PARAMETER SkipDesktopMenu      Do not add "S7R-d Studio" to the desktop right-click menu.
 .PARAMETER SkipCursors / SkipBranding / SkipPcName   Skip the cursor set, the OEM/owner/label branding, or the PC rename.
 .PARAMETER SkipWallpaper / SkipAccent / SkipLockScreen / SkipSounds / SkipIcons / SkipThemeFile
                               Skip individual components.
@@ -114,6 +116,8 @@ param(
     [switch]$SkipAccountPicture,
     [switch]$SkipPcName,
     [switch]$SkipTaskbarBadge,
+    [switch]$SkipPowerPlan,
+    [switch]$SkipDesktopMenu,
     [switch]$VoiceSounds,
     [switch]$NoUiSounds,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]{0,14}$')][string]$PcName = 'S7R-d',
@@ -122,7 +126,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:DryRun = [bool]$DryRun
-$Version = '8.2'
+$Version = '8.3'
 
 # ---------------------------------------------------------------
 # Constants and paths
@@ -170,6 +174,10 @@ $KeySchemes    = 'HKCU:\Control Panel\Cursors\Schemes'
 $KeyOem        = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation'
 $KeyNt         = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $KeyPcName     = 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName'
+$KeySrvParams  = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
+$KeyDeskMenu   = 'HKCU:\Software\Classes\DesktopBackground\Shell\S7RdStudio'
+$PowerPlanFile = Join-Path $env:ProgramData 'S7Rd\powerplan.json'
+$BadgeTaskName = 'S7R-d Taskbar Badge'
 $CursorDest    = Join-Path $ThemeDestRoot 'Cursors'
 $CursorMap     = [ordered]@{
     Arrow = 'S7Rd-Arrow.cur'; Help = 'S7Rd-Help.cur'; AppStarting = 'S7Rd-Working.ani'; Wait = 'S7Rd-Busy.ani'
@@ -758,8 +766,7 @@ function Invoke-Verify {
         Add-Check "PC name = $PcName" ($pn -ieq $PcName) "$pn (restart needed if just changed)"
     }
     if (-not $SkipTaskbarBadge) {
-        $runVal = Get-RegVal $BadgeRunKey 'S7Rd-TaskbarBadge'
-        Add-Check 'Taskbar badge installed (autostart)' ((Test-Path -LiteralPath $BadgeInstalled) -and [bool]$runVal) "$BadgeInstalled"
+        Add-Check 'Taskbar badge installed (permanent autostart)' ((Test-Path -LiteralPath $BadgeInstalled) -and (Test-BadgeAutostart)) "$BadgeInstalled"
         $running = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -like '*S7Rd-TaskbarBadge.ps1*' -and $_.CommandLine -notlike '*-Install*' -and $_.SessionId -eq $MySession }).Count
         Add-Check 'Taskbar badge running' ($running -gt 0) "$running process(es)"
@@ -888,6 +895,12 @@ function Invoke-Uninstall {
     }
     foreach ($be in @($script:BackupEntries | Where-Object { $_.Path -eq $BinClsidPath -and $_.Name -eq '(Default)' -and -not $_.Existed })) { Remove-Safe $BinClsidPath }
     Restore-FolderIcons
+    Remove-Safe $KeyDeskMenu
+    $sysDrive = $env:SystemDrive.TrimEnd(':')
+    foreach ($k in @("$KeyDriveIcons\$sysDrive\DefaultLabel", "$KeyDriveIcons\$sysDrive")) {
+        if (Test-Path -LiteralPath $k) { $dk = Get-Item -LiteralPath $k; if ($dk.SubKeyCount -eq 0 -and $dk.ValueCount -eq 0) { Remove-Safe $k } }
+    }
+    Remove-S7PowerPlan
     Remove-Safe $StartMenuDir
     $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     Remove-Safe (Join-Path $env:PUBLIC "AccountPictures\$mySid\S7Rd-Account-32.png")
@@ -1083,6 +1096,53 @@ function Set-AccountPicture {
 # ---------------------------------------------------------------
 # v8.1 helpers: taskbar badge
 # ---------------------------------------------------------------
+function Test-BadgeAutostart {
+    try { if (Get-ScheduledTask -TaskName $BadgeTaskName -TaskPath '\' -ErrorAction Stop) { return $true } } catch { }
+    return [bool](Get-ItemProperty -Path $BadgeRunKey -Name 'S7Rd-TaskbarBadge' -ErrorAction SilentlyContinue)
+}
+
+function Get-PowerGuid([string]$Text) {
+    $m = [regex]::Match([string]$Text, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
+    if ($m.Success) { return $m.Value } else { return $null }
+}
+
+function Set-S7PowerPlan {
+    # A copy of the CURRENT plan named "S7R-d": same power settings, only the name changes.
+    if ($script:DryRun) { Write-S7 'DRY-RUN create power plan "S7R-d" (copy of the active plan)'; Add-Result 'Power plan' 'DRY-RUN'; return }
+    try {
+        if (Test-Path -LiteralPath $PowerPlanFile) {
+            $st = Get-Content -Raw -LiteralPath $PowerPlanFile | ConvertFrom-Json
+            if ((& powercfg.exe /list 2>$null | Out-String) -match [regex]::Escape($st.New)) {
+                & powercfg.exe /setactive $st.New 2>$null | Out-Null
+                Add-Result 'Power plan' 'OK' 'S7R-d (already present)'; return
+            }
+        }
+        $old = Get-PowerGuid (& powercfg.exe /getactivescheme 2>$null | Out-String)
+        if (-not $old) { throw 'no active power plan found' }
+        $new = Get-PowerGuid (& powercfg.exe /duplicatescheme $old 2>$null | Out-String)
+        if (-not $new) { throw 'powercfg could not copy the plan' }
+        & powercfg.exe /changename $new 'S7R-d' 'S7R-d | BUILT DIFFERENT - a copy of your previous power plan' 2>$null | Out-Null
+        & powercfg.exe /setactive $new 2>$null | Out-Null
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $PowerPlanFile) | Out-Null
+        (ConvertTo-Json -InputObject ([ordered]@{ Old = $old; New = $new })) | Set-Content -LiteralPath $PowerPlanFile -Encoding UTF8
+        Write-S7 'Power plan "S7R-d" created and active (same settings as your previous plan).' 'OK'
+        Add-Result 'Power plan' 'OK' 'S7R-d'
+    } catch { Write-S7 "Power plan: $($_.Exception.Message)" 'WARN'; Add-Result 'Power plan' 'WARN' }
+}
+
+function Remove-S7PowerPlan {
+    if (-not (Test-Path -LiteralPath $PowerPlanFile)) { return }
+    if ($script:DryRun) { Write-S7 'DRY-RUN restore previous power plan and delete "S7R-d"'; return }
+    try {
+        $st = Get-Content -Raw -LiteralPath $PowerPlanFile | ConvertFrom-Json
+        if ($st.Old) { & powercfg.exe /setactive $st.Old 2>$null | Out-Null }
+        if ($st.New) { & powercfg.exe /delete $st.New 2>$null | Out-Null }
+        Remove-Item -LiteralPath $PowerPlanFile -Force -ErrorAction SilentlyContinue
+        Write-S7 'Previous power plan restored; "S7R-d" plan deleted.' 'OK'
+        Add-Result 'Power plan' 'RESTORED'
+    } catch { Write-S7 "Power plan: $($_.Exception.Message)" 'WARN' }
+}
+
 function Start-TaskbarBadge {
     # Opening the launcher shortcut through Explorer runs the badge as the signed-in user
     # (medium integrity) even though this installer window is elevated.
@@ -1427,8 +1487,26 @@ function Invoke-Install {
         Set-RegValue $KeyNt 'RegisteredOrganization' 'S7R-d | BUILT DIFFERENT' 'String'
         Set-RegValue $KeyThisPc 'LocalizedString' $PcName    'ExpandString'
         Set-RegValue $KeyBinCls '(Default)'       'S7R-d Bin' 'String'
-        Write-S7 'OEM info, registered owner, This PC and Recycle Bin labels set to S7R-d.' 'OK'
-        Add-Result 'Branding' 'OK' 'OEM, owner, This PC, Recycle Bin'
+        Set-RegValue $KeyNetworkCls 'LocalizedString' 'S7R-d Network' 'ExpandString'
+        Set-RegValue $KeyCplCls 'LocalizedString' 'S7R-d Control Panel' 'ExpandString'
+        # Explorer shows this instead of the volume label: "S7R-d (C:)". The disk itself is not touched.
+        $sysDrive = $env:SystemDrive.TrimEnd(':')
+        Set-RegValue "$KeyDriveIcons\$sysDrive\DefaultLabel" '(Default)' 'S7R-d' 'String'
+        # Network computer description (Settings > About, Network, File sharing)
+        Set-RegValue $KeySrvParams 'srvcomment' 'S7R-d | BUILT DIFFERENT' 'String'
+        Write-S7 'OEM info, owner, This PC, Recycle Bin, Network, Control Panel, system drive and PC description set to S7R-d.' 'OK'
+        Add-Result 'Branding' 'OK' 'OEM, owner, This PC, Bin, Network, Control Panel, C: label, description'
+
+        if (-not $SkipDesktopMenu -and (Test-Path -LiteralPath $StudioSrc)) {
+            $psx = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            Set-RegValue $KeyDeskMenu 'MUIVerb' 'S7R-d Studio' 'String'
+            Set-RegValue $KeyDeskMenu 'Icon' (Join-Path $IconDest 'S7Rd-App.ico') 'String'
+            Set-RegValue $KeyDeskMenu 'Position' 'Top' 'String'
+            Set-RegValue "$KeyDeskMenu\command" '(Default)' "`"$psx`" -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$StudioCopy`"" 'String'
+            Add-Result 'Desktop menu' 'OK' 'right-click desktop > S7R-d Studio'
+        } else { Add-Result 'Desktop menu' 'SKIPPED' }
+
+        if (-not $SkipPowerPlan) { Set-S7PowerPlan } else { Add-Result 'Power plan' 'SKIPPED' }
     } else { Add-Result 'Branding' 'SKIPPED' }
 
     if (-not $SkipPcName) {
@@ -1503,10 +1581,10 @@ function Invoke-Install {
             # through Explorer, so it runs as the normal signed-in user.
             $out = & $PsExe -NoProfile -ExecutionPolicy Bypass -File $BadgeSrc -Install -NoStart 2>&1
             foreach ($l in @($out)) { if ("$l".Trim()) { Write-S7 "badge: $l" 'INFO' } }
-            if ((Test-Path -LiteralPath $BadgeInstalled) -and (Get-ItemProperty -Path $BadgeRunKey -Name 'S7Rd-TaskbarBadge' -ErrorAction SilentlyContinue)) {
+            if ((Test-Path -LiteralPath $BadgeInstalled) -and (Test-BadgeAutostart)) {
                 $script:StartBadgeAtEnd = $true
-                Write-S7 'Taskbar badge installed: starts now and at every sign-in. Double-click it for options.' 'OK'
-                Add-Result 'Taskbar badge' 'OK' 'autostart at sign-in'
+                Write-S7 'Taskbar badge installed permanently: starts at every sign-in and comes back if it is ever closed. Double-click it for options.' 'OK'
+                Add-Result 'Taskbar badge' 'OK' 'permanent (scheduled task)'
             } else {
                 Write-S7 'Taskbar badge did not report a complete install.' 'WARN'
                 Add-Result 'Taskbar badge' 'WARN' 'run 5-Install-TaskbarBadge.cmd'

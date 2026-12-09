@@ -1,5 +1,20 @@
-S7R-d [BUILT DIFFERENT] - Windows 11 Theme Pack v8.2
+S7R-d [BUILT DIFFERENT] - Windows 11 Theme Pack v8.3
 ====================================================
+
+WHAT IS NEW IN v8.3 - S7R-d EVERYWHERE, 3D BADGE, NEW WALLPAPERS
+  * More of Windows is named S7R-d (all undone by 4-Uninstall.cmd): "S7R-d (C:)" in File Explorer
+    (display label only, the disk is not touched), "S7R-d Network", "S7R-d Control Panel", PC description
+    "S7R-d | BUILT DIFFERENT", a power plan called "S7R-d" (copy of your current plan, -SkipPowerPlan),
+    and "S7R-d Studio" in the desktop right-click menu (-SkipDesktopMenu).
+  * Taskbar badge v8.0 - PERMANENT: a scheduled task (your account only, no admin) starts it at sign-in and
+    restarts it within 5 minutes if it ever stops. 3D looks: Extruded 3D, Glass pill, Chrome, Neon;
+    new "BUILT DIFFERENT" tagline layout; 3D flip animation. Right-click > Look to switch.
+    "Hide until next sign-in" hides it; Start > S7R-d > "S7R-d Taskbar Badge" shows it again.
+  * 8 new 4K wallpapers (Rotate-23 ... Rotate-30) with your portrait blended in translucently.
+    Copy them into Wallpapers\ and run "Install-S7RdTheme.ps1 -GenerateManifest" once.
+  * Lively wallpaper: 5 3D scenes (classic, hex tunnel, synthwave, galaxy, hex wave field). Choose in
+    Lively's customise panel, auto-change every N minutes, or double-click the desktop to switch.
+  * Not changeable safely: the "Windows 11 Home/Pro" edition text and your Microsoft account name.
 
 WHAT IS NEW IN v8.2 - SOUNDS: TONES ONLY, EVERY WINDOWS EVENT
   * 27 new S7R-d tones (no voices), all built on one brand motif (D - A - D, glassy bell + electric spark).
