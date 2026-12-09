@@ -1,5 +1,20 @@
-S7R-d [BUILT DIFFERENT] - Windows 11 Theme Pack v8.1
+S7R-d [BUILT DIFFERENT] - Windows 11 Theme Pack v8.2
 ====================================================
+
+WHAT IS NEW IN v8.2 - SOUNDS: TONES ONLY, EVERY WINDOWS EVENT
+  * 27 new S7R-d tones (no voices), all built on one brand motif (D - A - D, glassy bell + electric spark).
+    They cover 66 Windows sound events: Default Beep, Asterisk, Exclamation, Critical Stop, Question, Program Error,
+    UAC, theme change, sign-in, sign-out, shutdown, unlock, low / critical battery, device connect / disconnect / fail,
+    print complete, notifications (default, message, SMS, mail, reminder), alarm and call ringtones (all 10 each),
+    window open / close / minimise / maximise / restore, menus, and File Explorer (navigation click, empty Recycle Bin,
+    blocked pop-up, information bar).
+  * Window, menu and navigation sounds are deliberately very quiet. Don't want them? Install with -NoUiSounds.
+  * Want the voice clips back for startup / notify / alert? Install with -VoiceSounds.
+  * Sound-Source\make-s7rd-tones.py regenerates every tone (Python + numpy + scipy).
+  * New .wav files are not in the old SHA256SUMS.txt yet: the installer only warns. Run
+    "Install-S7RdTheme.ps1 -GenerateManifest" once to refresh the manifest.
+  * Animated\S7Rd-Lively.zip fixed: RAM/NET bars now show real data, equalizer settles when music stops,
+    no fake "BAT 100%" on desktops, lighter on the GPU.
 
 WHAT IS NEW IN v8.1
   * TASKBAR BADGE IS NOW AUTOMATIC: 1-Install.cmd installs the glowing "S7R-d + bolt" next to the Start button,

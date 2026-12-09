@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    S7R-d [BUILT DIFFERENT] - Windows 11 Theme Installer (v8.1)
+    S7R-d [BUILT DIFFERENT] - Windows 11 Theme Installer (v8.2)
 
 .DESCRIPTION
     Installs and applies the S7R-d theme: wallpapers (static or slideshow), accent
@@ -9,6 +9,9 @@
     100% local: this script makes NO network connections and sends NO data anywhere.
 
     v8.1 adds
+      - v8.2: tone-only S7R-d sound scheme (27 synthesised sounds, no voices) for every Windows
+        sound event: system, sign-in, battery, devices, notifications, alarms/calls, windows,
+        menus and Explorer. -VoiceSounds brings back the voice clips, -NoUiSounds keeps clicks quiet.
       - The S7R-d taskbar badge is installed automatically (glowing S7R-d + bolt next to
         the Start button, follows accent/dark mode live). Skip it with -SkipTaskbarBadge.
         It is started as the signed-in user (never elevated) and removed by -Uninstall.
@@ -58,6 +61,8 @@
 .PARAMETER Force              Continue even if the desktop user differs from the admin user.
 .PARAMETER NoPause            Do not wait for Enter at the end of an elevated window.
 .PARAMETER PcName            New computer name (default S7R-d, max 15 chars, letters/digits/hyphen). Needs a restart.
+.PARAMETER VoiceSounds          Use the older voice clips ("S7R-d. Built different.") instead of tones where available.
+.PARAMETER NoUiSounds           Leave window open/close/minimise, menu and Explorer navigation clicks silent.
 .PARAMETER SkipTaskbarBadge     Do not install the S7R-d taskbar badge (TaskbarBadge\S7Rd-TaskbarBadge.ps1).
 .PARAMETER SkipCursors / SkipBranding / SkipPcName   Skip the cursor set, the OEM/owner/label branding, or the PC rename.
 .PARAMETER SkipWallpaper / SkipAccent / SkipLockScreen / SkipSounds / SkipIcons / SkipThemeFile
@@ -109,13 +114,15 @@ param(
     [switch]$SkipAccountPicture,
     [switch]$SkipPcName,
     [switch]$SkipTaskbarBadge,
+    [switch]$VoiceSounds,
+    [switch]$NoUiSounds,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]{0,14}$')][string]$PcName = 'S7R-d',
     [switch]$Elevated
 )
 
 $ErrorActionPreference = 'Stop'
 $script:DryRun = [bool]$DryRun
-$Version = '8.1'
+$Version = '8.2'
 
 # ---------------------------------------------------------------
 # Constants and paths
@@ -189,21 +196,78 @@ $StudioCopy    = Join-Path $AppRoot 'Installer\S7Rd-Studio.ps1'
 $script:StartBadgeAtEnd = $false
 $script:NewPcName = $null
 
-$SoundMap = @(
-    @{ App = '.Default'; Event = 'Notification.Default';  Wav = 'S7Rd-Notify.wav'     },
-    @{ App = '.Default'; Event = 'Notification.IM';       Wav = 'S7Rd-Notify.wav'     },
-    @{ App = '.Default'; Event = 'Notification.Reminder'; Wav = 'S7Rd-Notify.wav'     },
-    @{ App = '.Default'; Event = 'Notification.Mail';     Wav = 'S7Rd-Notify.wav'     },
-    @{ App = '.Default'; Event = 'SystemAsterisk';        Wav = 'S7Rd-Notify.wav'     },
-    @{ App = '.Default'; Event = 'SystemExclamation';     Wav = 'S7Rd-Alert.wav'      },
-    @{ App = '.Default'; Event = 'SystemHand';            Wav = 'S7Rd-Error.wav'      },
-    @{ App = '.Default'; Event = 'DeviceConnect';         Wav = 'S7Rd-Connect.wav'    },
-    @{ App = '.Default'; Event = 'DeviceDisconnect';      Wav = 'S7Rd-Disconnect.wav' },
-    @{ App = '.Default'; Event = 'WindowsUnlock';         Wav = 'S7Rd-Unlock.wav'     },
-    @{ App = '.Default'; Event = 'WindowsLogon';          Wav = 'S7Rd-Startup.wav'    },
-    @{ App = '.Default'; Event = 'SystemExit';            Wav = 'S7Rd-Shutdown.wav'   },
-    @{ App = 'Explorer'; Event = 'EmptyRecycleBin';       Wav = 'S7Rd-Notify.wav'     }
-)
+# v8.2: tone-only S7R-d sound scheme for every Windows sound event (no voices).
+# Events that do not exist on this PC are skipped (nothing new is created).
+# -VoiceSounds uses the older voice clips for the events they cover.
+$SoundMap = New-Object System.Collections.Generic.List[hashtable]
+foreach ($pair in @(
+    # ---- system
+    @('.Default', '.Default',              'Default'),         # Default Beep
+    @('.Default', 'SystemAsterisk',        'Notify'),          # Asterisk / information
+    @('.Default', 'SystemExclamation',     'Alert'),           # Exclamation / warning
+    @('.Default', 'SystemHand',            'Error'),           # Critical Stop
+    @('.Default', 'SystemQuestion',        'Question'),
+    @('.Default', 'SystemNotification',    'Notify'),
+    @('.Default', 'AppGPFault',            'Error'),           # Program Error
+    @('.Default', 'WindowsUAC',            'UAC'),             # User Account Control
+    @('.Default', 'ChangeTheme',           'Theme'),
+    # ---- sign-in / power
+    @('.Default', 'WindowsLogon',          'Startup'),
+    @('.Default', 'WindowsLogoff',         'Shutdown'),
+    @('.Default', 'SystemExit',            'Shutdown'),
+    @('.Default', 'WindowsUnlock',         'Unlock'),
+    @('.Default', 'LowBatteryAlarm',       'BatteryLow'),
+    @('.Default', 'CriticalBatteryAlarm',  'BatteryCritical'),
+    # ---- devices
+    @('.Default', 'DeviceConnect',         'Connect'),
+    @('.Default', 'DeviceDisconnect',      'Disconnect'),
+    @('.Default', 'DeviceFail',            'DeviceFail'),
+    @('.Default', 'ProximityConnection',   'Connect'),
+    @('.Default', 'PrintComplete',         'Print'),
+    @('.Default', 'FaxBeep',               'Print'),
+    # ---- notifications
+    @('.Default', 'Notification.Default',  'Notify'),
+    @('.Default', 'Notification.IM',       'Message'),
+    @('.Default', 'Notification.SMS',      'Message'),
+    @('.Default', 'Notification.Mail',     'Mail'),
+    @('.Default', 'Notification.Reminder', 'Reminder'),
+    @('.Default', 'Notification.Proximity','Connect'),
+    @('.Default', 'MessageNudge',          'Message'),
+    @('.Default', 'MailBeep',              'Mail'),
+    # ---- windows and menus (very quiet)
+    @('.Default', 'Open',                  'WindowUp'),
+    @('.Default', 'Maximize',              'WindowUp'),
+    @('.Default', 'RestoreUp',             'WindowUp'),
+    @('.Default', 'Close',                 'WindowDown'),
+    @('.Default', 'Minimize',              'WindowDown'),
+    @('.Default', 'RestoreDown',           'WindowDown'),
+    @('.Default', 'MenuPopup',             'Menu'),
+    @('.Default', 'MenuCommand',           'Menu'),
+    @('.Default', 'ShowBand',              'Popup'),
+    # ---- File Explorer
+    @('Explorer', 'EmptyRecycleBin',       'Recycle'),
+    @('Explorer', 'Navigating',            'Navigate'),        # folder / page navigation click
+    @('Explorer', 'ActivatingDocument',    'Navigate'),
+    @('Explorer', 'BlockedPopup',          'Popup'),
+    @('Explorer', 'SecurityBand',          'Popup'),           # information bar
+    @('Explorer', 'FeedDiscovered',        'Popup'),
+    @('Explorer', 'MoveMenuItem',          'Menu'),
+    @('Explorer', 'SearchProvider',        'Popup')
+)) { $SoundMap.Add(@{ App = $pair[0]; Event = $pair[1]; Wav = "S7Rd-Tone-$($pair[2]).wav" }) }
+# looping alarm and call ringtones (Clock app alarms, incoming calls)
+$SoundMap.Add(@{ App = '.Default'; Event = 'Notification.Looping.Alarm'; Wav = 'S7Rd-Tone-Alarm.wav' })
+$SoundMap.Add(@{ App = '.Default'; Event = 'Notification.Looping.Call';  Wav = 'S7Rd-Tone-Call.wav' })
+foreach ($n in 2..10) {
+    $SoundMap.Add(@{ App = '.Default'; Event = "Notification.Looping.Alarm$n"; Wav = 'S7Rd-Tone-Alarm.wav' })
+    $SoundMap.Add(@{ App = '.Default'; Event = "Notification.Looping.Call$n";  Wav = 'S7Rd-Tone-Call.wav' })
+}
+if ($VoiceSounds) {
+    $voice = @{ 'Notification.Default' = 'S7Rd-Notify.wav'; 'Notification.IM' = 'S7Rd-Notify.wav'; 'Notification.Reminder' = 'S7Rd-Notify.wav'
+                'Notification.Mail' = 'S7Rd-Notify.wav'; 'SystemAsterisk' = 'S7Rd-Notify.wav'; 'SystemExclamation' = 'S7Rd-Alert.wav'
+                'SystemHand' = 'S7Rd-Error.wav'; 'DeviceConnect' = 'S7Rd-Connect.wav'; 'DeviceDisconnect' = 'S7Rd-Disconnect.wav'
+                'WindowsUnlock' = 'S7Rd-Unlock.wav'; 'WindowsLogon' = 'S7Rd-Startup.wav'; 'SystemExit' = 'S7Rd-Shutdown.wav' }
+    foreach ($m in $SoundMap) { if ($voice.ContainsKey($m.Event)) { $m.Wav = $voice[$m.Event] } }
+}
 
 # Values that are snapshotted BEFORE the theme is applied
 $SnapshotList = @(
@@ -1201,11 +1265,15 @@ function Invoke-Install {
         foreach ($w in $wavs) { Copy-Asset $w.FullName $SoundDest }
 
         Set-RegValue "HKCU:\AppEvents\Schemes\Names\$SchemeKey" '(Default)' $SchemeName 'String'
-        $mapped = 0
+        $mapped = 0; $absent = 0; $missingWav = @{}
+        $uiEvents = 'Open', 'Close', 'Maximize', 'Minimize', 'RestoreUp', 'RestoreDown', 'MenuPopup', 'MenuCommand', 'Navigating', 'ActivatingDocument', 'MoveMenuItem'
         foreach ($m in $SoundMap) {
+            if ($NoUiSounds -and ($uiEvents -contains $m.Event)) { continue }
+            # only events Windows knows on this PC (no new keys for events that do not exist here)
+            if (-not (Test-Path -LiteralPath "HKCU:\AppEvents\Schemes\Apps\$($m.App)\$($m.Event)")) { $absent++; continue }
             $wavSrc = Join-Path $soundSrc $m.Wav
             if (-not (Test-Path -LiteralPath $wavSrc)) {
-                Write-S7 "Sound file missing: $($m.Wav) - $($m.Event) left unchanged." 'WARN'
+                if (-not $missingWav.ContainsKey($m.Wav)) { Write-S7 "Sound file missing: $($m.Wav) - its events are left unchanged." 'WARN'; $missingWav[$m.Wav] = $true }
                 continue
             }
             $wavDest = Join-Path $SoundDest $m.Wav
@@ -1215,7 +1283,8 @@ function Invoke-Install {
             $mapped++
         }
         Set-RegValue 'HKCU:\AppEvents\Schemes' '(Default)' $SchemeKey 'String'
-        Write-S7 "Sound scheme '$SchemeName' applied ($mapped event(s))." 'OK'
+        Write-S7 "Sound scheme '$SchemeName' applied ($mapped event(s)$(if ($absent) { "; $absent not present on this PC" }))." 'OK'
+        Write-S7 'Tip: Settings > Personalization > Themes > Sounds lets you preview each sound.' 'INFO'
         Add-Result 'Sounds' 'OK' "$mapped events"
     } else { Add-Result 'Sounds' 'SKIPPED' $(if ($SkipSounds) { '' } else { 'no .wav files' }) }
 

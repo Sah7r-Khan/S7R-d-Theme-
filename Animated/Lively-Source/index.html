@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>S7R-d | BUILT DIFFERENT</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+  :root { --acc: #8a2be2; --lav: #b57cff; --ui: clamp(11px, 1.05vw, 22px); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0b0e; color: #fff; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  body { font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif; cursor: none; }
+  #bg { position: fixed; inset: 0; background: radial-gradient(ellipse 70% 60% at 50% 55%, #2a0f52 0%, #140a28 45%, #0b0b0e 82%); }
+  #ghost { position: fixed; right: 3vw; bottom: 0; height: 104vh; max-width: 96vw; object-fit: contain; opacity: .16; pointer-events: none; will-change: transform;
+           -webkit-mask-image: linear-gradient(to top, transparent 0%, #000 38%); mask-image: linear-gradient(to top, transparent 0%, #000 38%); }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #wm { position: fixed; left: 50%; top: 66%; white-space: nowrap; user-select: none; will-change: transform; letter-spacing: .02em;
+        font: 800 clamp(64px, 10.5vw, 230px)/1 Inter, "Segoe UI", Roboto, Arial, sans-serif; }
+  #wm .d { color: var(--lav); }
+  #tag { position: fixed; left: 50%; top: 85%; transform: translateX(-50%); white-space: nowrap; color: var(--lav); opacity: .8; user-select: none;
+         font: 500 clamp(11px, 1.3vw, 28px)/1 "Cascadia Mono", Consolas, "Roboto Mono", monospace; letter-spacing: .6em; padding-left: .6em; }
+  #vig { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,.55) 100%); }
+  /* ---- HUD ---- */
+  .hud { position: fixed; font-size: var(--ui); letter-spacing: .08em; text-transform: uppercase; user-select: none; text-shadow: 0 0 14px rgba(138,43,226,.8);
+         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #clock { left: 3vw; top: 3.2vh; }
+  #clock .t { font: 700 calc(var(--ui) * 3.6)/1 Inter, "Segoe UI", sans-serif; letter-spacing: .02em; }
+  #clock .t i { font-style: normal; color: var(--lav); animation: blink 1s steps(2) infinite; }
+  #clock .d { opacity: .75; margin-top: .5em; }
+  #clock .g { color: var(--lav); margin-top: .35em; }
+  #stats { right: 3vw; top: 3.2vh; width: calc(var(--ui) * 19); }
+  .row { display: grid; grid-template-columns: 3em 1fr 6.4em; white-space: nowrap; align-items: center; gap: .7em; margin-bottom: .75em; }
+  .row b { font-weight: 600; color: var(--lav); }
+  .row span.v { text-align: right; opacity: .9; font-variant-numeric: tabular-nums; }
+  .bar { height: .5em; border-radius: 1em; background: rgba(255,255,255,.09); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 1em; background: linear-gradient(90deg, #6a2bd0, #d9a8ff); box-shadow: 0 0 10px var(--acc); transition: width .35s ease; }
+  #eq { position: fixed; left: 0; right: 0; bottom: 0; height: 9vh; width: 100%; pointer-events: none; opacity: .85; }
+  @keyframes blink { 50% { opacity: .25; } }
+  @media (orientation: portrait) {
+    :root { --ui: clamp(11px, 2.6vw, 22px); }
+    #wm { top: 61%; font-size: clamp(56px, 17vw, 200px); }
+    #tag { top: 75%; font-size: clamp(10px, 2.3vw, 24px); }
+    #stats { right: 5vw; top: auto; bottom: 11.5vh; width: 62vw; }
+    #clock { left: 5vw; top: 4vh; }
+    #ghost { right: 50%; transform: translateX(50%); height: 70vh; max-width: 120vw; }
+  }
+  body.nohud .hud, body.nohud #eq { display: none; }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<img id="ghost" src="portrait-ghost.png" alt="">
+<canvas id="c"></canvas>
+<div id="wm">S7R<span class="d">-</span>d</div>
+<div id="tag">BUILT DIFFERENT</div>
+<div id="clock" class="hud"><div class="t"><span id="hh">00</span><i>:</i><span id="mm">00</span></div><div class="d" id="date"></div><div class="g" id="greet"></div></div>
+<div id="stats" class="hud">
+  <div class="row"><b>CPU</b><div class="bar"><i id="b-cpu"></i></div><span class="v" id="v-cpu">--</span></div>
+  <div class="row"><b>RAM</b><div class="bar"><i id="b-ram"></i></div><span class="v" id="v-ram">--</span></div>
+  <div class="row"><b>NET</b><div class="bar"><i id="b-net"></i></div><span class="v" id="v-net">--</span></div>
+  <div class="row" id="rowbat"><b>BAT</b><div class="bar"><i id="b-bat"></i></div><span class="v" id="v-bat">--</span></div>
+</div>
+<canvas id="eq"></canvas>
+<div id="vig"></div>
+<script src="three.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  var T = 8, TAU = Math.PI * 2;
+  var P = { speed: 1, accent: 0x8a2be2, particles: true, hud: true, fps: 60, audio: true };
+  var qs = new URLSearchParams(location.search);
+  if (qs.get("hud") === "0") document.body.classList.add("nohud");
+  var MANUAL = !!window.__manual;
+
+  // ================= WebGL scene =================
+  var canvas = document.getElementById("c");
+  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, preserveDrawingBuffer: MANUAL, powerPreference: "high-performance" });
+  var pr = Math.min(window.devicePixelRatio || 1, 1.5); renderer.setPixelRatio(pr); renderer.setClearColor(0, 0);
+  var scene = new THREE.Scene();
+  var camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200); camera.position.set(0, 0.6, 12);
+
+  var BOLT = [[0.370,0],[0.944,0],[0.537,0.419],[1,0.419],[0.185,1],[0.407,0.533],[0,0.533]];
+  var shape = new THREE.Shape();
+  BOLT.forEach(function (p, i) { var x = (p[0] - 0.5) * 3.0, y = (0.5 - p[1]) * 4.8; if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y); });
+  shape.closePath();
+  var geo = new THREE.ExtrudeGeometry(shape, { depth: 0.6, bevelEnabled: true, bevelThickness: 0.1, bevelSize: 0.08, bevelSegments: 3 });
+  geo.center();
+  var pos = geo.attributes.position, cols = new Float32Array(pos.count * 3), top = new THREE.Color(0xe6ccff), bot = new THREE.Color(0x7034d6), tmp = new THREE.Color();
+  for (var i = 0; i < pos.count; i++) { var t = Math.max(0, Math.min(1, (2.4 - pos.getY(i)) / 4.8)); tmp.copy(top).lerp(bot, t); cols[i*3] = tmp.r; cols[i*3+1] = tmp.g; cols[i*3+2] = tmp.b; }
+  geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  var faceMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0xffffff, emissive: 0x2a0a55, emissiveIntensity: 0.9 });
+  var sideMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 40, color: 0x8a6cc8, emissive: 0x1a0638, emissiveIntensity: 0.9 });
+  var bolt = new THREE.Mesh(geo, [faceMat, sideMat]); var BASE_S = 0.72; bolt.scale.setScalar(BASE_S); scene.add(bolt);
+
+  scene.add(new THREE.AmbientLight(0x6a4fa0, 0.9));
+  var l1 = new THREE.PointLight(0xb57cff, 2.4, 40), l2 = new THREE.PointLight(0xff2d9e, 1.7, 40), l3 = new THREE.DirectionalLight(0xffffff, 0.9);
+  l3.position.set(-4, 6, 8); scene.add(l1, l2, l3);
+
+  var rings = [];
+  [[2.4, 0.012, 0.9, 0.2], [2.9, 0.010, 0.5, 1.1], [3.4, 0.008, 0.3, 2.0]].forEach(function (r, k) {
+    var m = new THREE.Mesh(new THREE.TorusGeometry(r[0], r[1], 8, 160), new THREE.MeshBasicMaterial({ color: 0xb57cff, transparent: true, opacity: r[2] * 0.7 }));
+    m.userData = { k: k + 1, base: r[3], op: r[2] * 0.7 }; rings.push(m); scene.add(m);
+  });
+  var grid = new THREE.GridHelper(90, 90, 0x8a2be2, 0x5b2aa8); grid.position.y = -3.4; grid.material.transparent = true; grid.material.opacity = 0.5; scene.add(grid);
+
+  function dotTexture() {
+    var c = document.createElement("canvas"); c.width = c.height = 64; var g = c.getContext("2d"), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.35, "rgba(200,150,255,.6)"); gr.addColorStop(1, "rgba(138,43,226,0)");
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+  }
+  var N = 600, RANGE = 16, seed = 12345;
+  function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+  var base = new Float32Array(N * 3), arr = new Float32Array(N * 3), sp = new Float32Array(N);
+  for (var j = 0; j < N; j++) { base[j*3] = (rnd() - .5) * 26; base[j*3+1] = rnd() * RANGE - 4; base[j*3+2] = (rnd() - .5) * 18; sp[j] = 1 + Math.floor(rnd() * 2); }
+  var pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(arr, 3));
+  var pm = new THREE.PointsMaterial({ size: 0.22, map: dotTexture(), transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xd9b8ff });
+  var pts = new THREE.Points(pg, pm); scene.add(pts);
+
+  // ================= 3D text =================
+  var wm = document.getElementById("wm"), tag = document.getElementById("tag"), ghost = document.getElementById("ghost");
+  var sh = []; for (var d = 1; d <= 16; d++) { var k = d / 16; sh.push(d + "px " + d + "px 0 rgb(" + Math.round(150 - 100*k) + "," + Math.round(90 - 70*k) + "," + Math.round(240 - 120*k) + ")"); }
+  sh.push("22px 26px 34px rgba(0,0,0,.6)", "0 0 60px rgba(138,43,226,.75)"); wm.style.textShadow = sh.join(",");
+
+  // ================= input: mouse / touch / gyroscope =================
+  var mx = 0, my = 0, sx = 0, sy = 0, kick = 0;
+  addEventListener("mousemove", function (e) { mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; });
+  addEventListener("pointerdown", function (e) { kick = 1; mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; });
+  addEventListener("touchmove", function (e) { var t = e.touches[0]; if (t) { mx = t.clientX / innerWidth - .5; my = t.clientY / innerHeight - .5; } }, { passive: true });
+  function onTilt(e) { if (e.gamma == null) return; mx = Math.max(-.5, Math.min(.5, e.gamma / 60)); my = Math.max(-.5, Math.min(.5, (e.beta - 45) / 90)); }
+  if (window.DeviceOrientationEvent) {
+    if (typeof DeviceOrientationEvent.requestPermission === "function") addEventListener("click", function () { DeviceOrientationEvent.requestPermission().then(function (s) { if (s === "granted") addEventListener("deviceorientation", onTilt); }).catch(function () {}); }, { once: true });
+    else addEventListener("deviceorientation", onTilt);
+  }
+
+  // ================= realtime data =================
+  var S = { cpu: null, ram: null, net: null, bat: null, charging: false };
+  var audio = new Float32Array(64), audioLive = false, bass = 0, lastAudio = 0;
+  function pct(x) { return Math.max(0, Math.min(100, x)); }
+  function setBar(id, v, label) {
+    var b = document.getElementById("b-" + id), t = document.getElementById("v-" + id);
+    if (v == null) { b.style.width = "0%"; t.textContent = "--"; return; } b.style.width = pct(v) + "%"; t.textContent = label || Math.round(v) + "%";
+  }
+  // Lively Wallpaper system information (CPU / RAM / network)
+  window.livelySystemInformation = function (data) {
+    try {
+      var d = typeof data === "string" ? JSON.parse(data) : data; if (!d) return;
+      window.__lively = true; window.__browserRam = false; window.__browserNet = false;  // real data always wins over browser fallbacks
+      if (d.CurrentCpu != null) S.cpu = d.CurrentCpu;
+      var tot = d.TotalRam || d.CurrentRamTotal, av = d.CurrentRamAvail != null ? d.CurrentRamAvail : d.CurrentRamAvailable;
+      if (tot && av != null) S.ram = (1 - av / tot) * 100; else if (d.CurrentRamUsed != null && tot) S.ram = d.CurrentRamUsed / tot * 100;
+      var nd = d.CurrentNetDown != null ? d.CurrentNetDown : d.NetDown, nu = d.CurrentNetUp != null ? d.CurrentNetUp : d.NetUp;
+      if (nd != null) { var kb = (nd + (nu || 0)) / 1024; S.net = { v: Math.min(100, Math.log10(1 + kb) * 25), label: kb > 1024 ? (kb / 1024).toFixed(1) + " MB/s" : Math.round(kb) + " KB/s" }; }
+    } catch (e) {}
+  };
+  // Lively audio spectrum (system audio) -> reacts to music
+  window.livelyAudioListener = function (a) {
+    if (!P.audio || !a) return; audioLive = true; lastAudio = performance.now();
+    for (var i = 0; i < 64; i++) audio[i] = Math.max(audio[i] * .8, Math.min(1, ((a[i] || 0) + (a[i + 64] || 0)) * .5 * 1.4));
+  };
+  // Browser/phone fallbacks
+  if (navigator.getBattery) navigator.getBattery().then(function (b) { function u() { var none = b.level === 1 && b.charging && b.chargingTime === 0 && b.dischargingTime === Infinity; S.bat = none ? null : b.level * 100; S.charging = b.charging; } u(); b.addEventListener("levelchange", u); b.addEventListener("chargingchange", u); }).catch(function () {});
+  if (performance && performance.memory) setInterval(function () { if (window.__lively) return; if (S.ram == null || window.__browserRam) { window.__browserRam = true; S.ram = performance.memory.usedJSHeapSize / performance.memory.jsHeapSizeLimit * 100; } }, 1500);
+  var conn = navigator.connection; if (conn) setInterval(function () { if (window.__lively) return; if (S.net == null || window.__browserNet) { window.__browserNet = true; S.net = { v: Math.min(100, (conn.downlink || 0) * 4), label: (conn.effectiveType || "net").toUpperCase() }; } }, 2000);
+  if (MANUAL) { S.cpu = 37; S.ram = 58; S.net = { v: 42, label: "2.4 MB/s" }; S.bat = 82; for (var q0 = 0; q0 < 64; q0++) audio[q0] = 0.25 + 0.2 * Math.sin(q0 * .5); }
+
+  var eq = document.getElementById("eq"), ex = eq.getContext("2d");
+  function drawEQ(a) {
+    var sc = window.devicePixelRatio > 1 ? 1.5 : 1, w = Math.round(eq.clientWidth * sc), h = Math.round(eq.clientHeight * sc);
+    if (!w || !h) return;
+    if (eq.width !== w || eq.height !== h) { eq.width = w; eq.height = h; }
+    ex.clearRect(0, 0, w, h); var n = 64, bw = w / n; var g = ex.createLinearGradient(0, h, 0, 0); g.addColorStop(0, "rgba(138,43,226,.0)"); g.addColorStop(1, "rgba(217,168,255,.9)"); ex.fillStyle = g;
+    for (var i = 0; i < n; i++) { var v = a[i] || 0, bh = Math.max(2, v * h * .95); ex.fillRect(i * bw + bw * .18, h - bh, bw * .64, bh); }
+  }
+  var clk = { hh: document.getElementById("hh"), mm: document.getElementById("mm"), date: document.getElementById("date"), greet: document.getElementById("greet") };
+  function updClock() {
+    var n = MANUAL ? new Date(2026, 11, 6, 21, 41) : new Date(), h = n.getHours();
+    clk.hh.textContent = ("0" + h).slice(-2); clk.mm.textContent = ("0" + n.getMinutes()).slice(-2);
+    clk.date.textContent = n.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+    clk.greet.textContent = (h < 5 ? "Night owl mode" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 22 ? "Good evening" : "Late night session") + " \u00b7 S7R-d";
+  }
+  updClock(); setInterval(updClock, 5000);
+
+  function resize() {
+    var w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    camera.position.z = w / h < 0.8 ? 19 : w / h < 1.2 ? 15 : 12; bolt.position.y = w / h < 0.8 ? 2.6 : 1.55;
+  }
+  addEventListener("resize", resize); resize();
+
+  var lastStat = 0, ftAvg = 16, lastT = 0;
+  function frame(t) {
+    var ts = t * P.speed, ph = (ts % T) / T, a = ph * TAU;
+    sx += (mx - sx) * .05; sy += (my - sy) * .05; kick *= .92;
+    if (!MANUAL && (!P.audio || performance.now() - lastAudio > 150)) { for (var z = 0; z < 64; z++) audio[z] *= .86; }
+    var bs = 0, n8 = 0; for (var b8 = 0; b8 < 8; b8++) { bs += audio[b8]; n8++; } bass += ((bs / n8) - bass) * .35;
+    var by = (innerWidth / innerHeight < 0.8 ? 2.6 : 1.55);
+    bolt.rotation.y = a + sx * 1.1; bolt.rotation.x = Math.sin(a * 2) * .12 + sy * .5; bolt.rotation.z = Math.sin(a) * .05;
+    bolt.position.y = by + Math.sin(a * 2) * .18; bolt.scale.setScalar(BASE_S * (1 + bass * .22 + kick * .12));
+    rings.forEach(function (r) { r.position.y = bolt.position.y; r.rotation.x = r.userData.base + a * r.userData.k; r.rotation.y = a * (r.userData.k % 2 ? 1 : -1); r.material.opacity = Math.min(1, r.userData.op * (1 + bass * 1.6 + (S.cpu || 0) / 150)); r.scale.setScalar(1 + bass * .08); });
+    l1.position.set(Math.cos(a) * 6, 3 + Math.sin(a * 2) * 1.5, Math.sin(a) * 6 + 2); l1.intensity = 2.4 + bass * 3;
+    l2.position.set(Math.cos(a + 3.14) * 6, Math.cos(a * 3), Math.sin(a + 3.14) * 6 + 2);
+    grid.position.z = (ph * 6) % 1;
+    for (var q = 0; q < N; q++) { arr[q*3] = base[q*3] + Math.sin(a * 2 + q) * .15; arr[q*3+1] = -4 + (((base[q*3+1] + 4) + ph * RANGE * sp[q]) % RANGE); arr[q*3+2] = base[q*3+2]; }
+    pg.attributes.position.needsUpdate = true; pts.visible = P.particles; pm.size = .22 * (1 + bass * .9);
+    camera.position.x = sx * 1.6; camera.position.y = .6 - sy * .8; camera.lookAt(0, .9, 0);
+    wm.style.transform = "translateX(-50%) perspective(1100px) rotateY(" + (Math.sin(a) * 14 + sx * 18).toFixed(2) + "deg) rotateX(" + (-sy * 8).toFixed(2) + "deg) translateY(" + (Math.sin(a * 2) * 6).toFixed(1) + "px) scale(" + (1 + bass * .04).toFixed(3) + ")";
+    ghost.style.transform = (innerWidth < innerHeight ? "translateX(50%) " : "") + "translate(" + (-sx * 26).toFixed(1) + "px," + (-sy * 18).toFixed(1) + "px)";
+    tag.style.opacity = (.62 + .3 * Math.sin(a * 2)).toFixed(3);
+    renderer.render(scene, camera);
+    var nowMs = MANUAL ? 0 : performance.now();
+    var hudOn = !document.body.classList.contains("nohud");
+    if (!MANUAL && hudOn && nowMs - lastStat > 350) {
+      lastStat = nowMs;
+      setBar("cpu", S.cpu); setBar("ram", S.ram); setBar("net", S.net ? S.net.v : null, S.net ? S.net.label : null); setBar("bat", S.bat, S.bat != null ? Math.round(S.bat) + "%" + (S.charging ? "+" : "") : null);
+      if (S.bat == null) document.getElementById("rowbat").style.display = "none"; else document.getElementById("rowbat").style.display = "";
+    }
+    if (!MANUAL) { if (hudOn) drawEQ(audio); } else { setBar("cpu", S.cpu); setBar("ram", S.ram); setBar("net", S.net.v, S.net.label); setBar("bat", S.bat, "82%"); drawEQ(audio); }
+  }
+  window.__setTime = frame;
+
+  // adaptive quality: lower pixel ratio when the machine struggles
+  function adapt(dt) { ftAvg += (dt - ftAvg) * .05; if (ftAvg > 26 && pr > .75) { pr = Math.max(.75, pr - .25); renderer.setPixelRatio(pr); resize(); ftAvg = 16; } }
+  if (!MANUAL) {
+    var t0 = performance.now(), last = 0;
+    (function loop(now) {
+      requestAnimationFrame(loop);
+      if (document.hidden) return;
+      var minDt = 1000 / P.fps; if (now - last < minDt - 1) return;
+      adapt(now - last); last = now; frame((performance.now() - t0) / 1000);
+    })(0);
+  } else frame(0);
+
+  // ================= Lively properties =================
+  window.livelyPropertyListener = function (name, val) {
+    if (name === "speed") P.speed = parseFloat(val);
+    else if (name === "particles") P.particles = !!val;
+    else if (name === "fps") P.fps = parseInt(val, 10) || 60;
+    else if (name === "audio") P.audio = !!val;
+    else if (name === "hud") { document.body.classList.toggle("nohud", !val); }
+    else if (name === "accent") { var c = new THREE.Color(val); l1.color.copy(c); pm.color.copy(c).lerp(new THREE.Color(0xffffff), .45); rings.forEach(function (r) { r.material.color.copy(c).lerp(new THREE.Color(0xffffff), .3); }); document.documentElement.style.setProperty("--acc", val); }
+    else if (name === "ghost") { ghost.style.opacity = (parseFloat(val) / 100).toFixed(2); }
+  };
+
+  // ================= PWA (Android / iOS install) =================
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+  }
+})();
+</script>
+</body>
+</html>

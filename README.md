@@ -65,7 +65,7 @@ Keyboard shortcuts: `Ctrl+Z` undo · `Ctrl+1`–`Ctrl+7` switch pages · `F5` re
 ```
 Every key except `Name` is optional. Only the keys present are applied. `Wallpaper` can be a full path, a file name from the gallery, or `hero`.
 
-## Installer (v8.1)
+## Installer (v8.2)
 
 Double-click **`1-Install.cmd`** (or `2-Preview-DryRun.cmd` first to see the plan without changing anything).
 
@@ -79,6 +79,11 @@ powershell -ExecutionPolicy Bypass -File .\Install-S7RdTheme.ps1            # in
 Run `Get-Help .\Install-S7RdTheme.ps1 -Full` for every option. Exit codes: `0` OK, `1` error, `2` problems found by `-Verify`.
 
 It installs wallpapers (slideshow), accent and dark mode, lock screen, a voice sound scheme, 113 icons (Recycle Bin, This PC, folders, drives, ~85 file types), 17 cursors, Windows branding, the PC name, a Start-menu folder, the account picture, and **the S7R-d taskbar badge**.
+
+**New in v8.2: tone-only sound scheme**
+- 27 synthesized S7R-d tones (no voices) are mapped to **66 Windows sound events**: system, sign-in, power and battery, devices, notifications, all 10 alarm and call ringtones, windows and menus, and File Explorer. Events that don't exist on a PC are skipped, so no new keys are created.
+- Window, menu and click sounds are mixed about 12 dB quieter than alerts. `-NoUiSounds` turns them off, and `-VoiceSounds` restores the older voice clips.
+- `Sound-Source/make-s7rd-tones.py` regenerates the tones and gives the same files every run.
 
 **New in v8.1**
 - **The taskbar badge installs automatically.** It's started as you (not as admin), starts at every sign-in, and is removed by `-Uninstall`. `-SkipTaskbarBadge` turns it off. If you close it, reopen it from Start > S7R-d > *S7R-d Taskbar Badge*. To change its options, double-click it.
