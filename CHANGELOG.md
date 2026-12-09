@@ -1,5 +1,30 @@
 # Changelog
 
+## 8.4.0
+- **No personal photo anywhere in the pack.**
+  - Wallpapers: 30 logo-only 4K designs (neon hexagon, synthwave, 3D bolt, aurora, neon rings, grid floor, giant title, circuit, lightning, equalizer, hex grid, spotlight, split panel, bokeh, glass card, nebula, light beams) in violet, magenta, indigo and royal, with 4 layouts.
+  - The earlier photo wallpapers (the 20 originals and the portrait designs) are no longer included. Reinstalling deletes them from the installed folder and from S7R-d Studio's slideshow copies.
+  - The Lively animated wallpaper no longer contains a portrait; its "Portrait visibility" setting is gone.
+- **Taskbar badge quick actions** (right-click > Quick actions):
+  - Next wallpaper (Ctrl+Alt+W): moves the Windows slideshow on, or steps through the S7R-d folder.
+  - Light mode on/off (Ctrl+Alt+D).
+  - Auto dark at night (7 PM to 7 AM), which switches only when night starts or ends, so a manual change in between is kept.
+  - Open S7R-d Studio (Ctrl+Alt+S) and Open wallpapers folder.
+  - Keyboard shortcuts can be turned off in the same menu.
+- **Faster install:** wallpapers are checked by reading only their size, not by loading each 4K picture.
+
+## 8.3.5
+- **No more PowerShell windows:**
+  - The taskbar badge, its keep-alive task, its sign-in entry and its shortcuts now start through `S7Rd-Launcher.exe`, a tiny windowless launcher compiled on your PC at install time from `TaskbarBadge/S7Rd-Launcher.cs`.
+  - If the badge is already running, the 5-minute keep-alive check starts nothing at all.
+  - S7R-d Studio (Start menu and desktop right-click) opens the same way, so no console window appears.
+  - If the launcher can't be built, everything falls back to hidden PowerShell as before.
+- **46 new wallpapers** (`Wallpaper-Source/make-s7rd-portrait-clean.py`):
+  - 30 portrait designs: your photo is studio-relit (brighter, lifted shadows, a soft key light on the face, natural colours), placed right, left or centred, in violet, magenta, indigo and royal themes, across 18 backgrounds.
+  - 16 logo-only designs without your photo, in 4 layouts: centred name, 3D bolt above the name, name on the left, giant title.
+  - The S7R-d name always sits on a soft dark pad, so busy backgrounds never make it hard to read.
+- The lock-screen image is no longer removed and re-copied on every reinstall.
+
 ## 8.3.4
 - **New clean portrait wallpapers** (`Wallpaper-Source/make-s7rd-portrait-clean.py`): Studio, Neon Hex, Synthwave, Bolt Power, Aurora and Magazine.
   - Your photo stays at its own resolution and in its natural colours, with no filters on the face.

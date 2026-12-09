@@ -14,7 +14,7 @@ Finally SHA256SUMS.txt is rebuilt in the installer's format and the zip is writt
 import argparse, hashlib, os, shutil, subprocess, sys, tempfile, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VERSION = '8.3.4'
+VERSION = '8.4.0'
 NAME = 'S7R-d-Theme-Pack-v' + VERSION
 ASSET_DIRS = ('Wallpapers', 'Sounds', 'Icons', 'Cursors', 'Branding', 'AccountPicture')
 TEXT_CRLF = ('.ps1', '.cmd', '.txt')

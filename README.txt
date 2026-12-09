@@ -10,7 +10,7 @@ WHAT IS NEW IN v8.3 - S7R-d EVERYWHERE, 3D BADGE, NEW WALLPAPERS
     restarts it within 5 minutes if it ever stops. 3D looks: Extruded 3D, Glass pill, Chrome, Neon;
     new "BUILT DIFFERENT" tagline layout; 3D flip animation. Right-click > Look to switch.
     "Hide until next sign-in" hides it; Start > S7R-d > "S7R-d Taskbar Badge" shows it again.
-  * 8 new 4K wallpapers (Rotate-23 ... Rotate-30) with your portrait blended in translucently.
+  * 30 photo-free 4K wallpapers (logo designs only; no personal photo anywhere in the pack).
     Copy them into Wallpapers\ and run "Install-S7RdTheme.ps1 -GenerateManifest" once.
   * Lively wallpaper: 5 3D scenes (classic, hex tunnel, synthwave, galaxy, hex wave field). Choose in
     Lively's customise panel, auto-change every N minutes, or double-click the desktop to switch.
@@ -76,8 +76,8 @@ QUICK START
   Undo everything: 4-Uninstall.cmd (restores old theme, cursors, sounds, icons, PC name).
 
 WHAT YOU GET
-  Wallpapers\   14 images in true 3840x2160: your 9 designs + 5 new 3D-logo designs,
-                a faint violet portrait in the background of every image.
+  Wallpapers\   30 images in true 3840x2160, logo designs only:
+                no photos - the S7R-d bolt and name only.
                 Slideshow every 30 min (change with -SlideshowMinutes / -Shuffle).
   Sounds\       voice-branded scheme: "S7R-d. Built different." at startup, "S7R-d. Signing off."
                 at shutdown, "S7R-d" on notifications, "Warning" on alerts, + connect/disconnect/unlock/error.

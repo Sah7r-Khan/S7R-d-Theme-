@@ -51,7 +51,6 @@
 </head>
 <body>
 <div id="bg"></div>
-<img id="ghost" src="portrait-ghost.png" alt="">
 <canvas id="c"></canvas>
 <div id="wm">S7R<span class="d">-</span>d</div>
 <div id="tag">BUILT DIFFERENT</div>
@@ -314,7 +313,7 @@
     if (!MANUAL && P.cycle > 0 && performance.now() - lastSwitch > P.cycle * 60000) switchScene(cur + 1); pm.size = .22 * (1 + bass * .9);
     camera.position.x = sx * 1.6; camera.position.y = .6 - sy * .8; camera.lookAt(0, .9, 0);
     wm.style.transform = "translateX(-50%) perspective(1100px) rotateY(" + (Math.sin(a) * 14 + sx * 18).toFixed(2) + "deg) rotateX(" + (-sy * 8).toFixed(2) + "deg) translateY(" + (Math.sin(a * 2) * 6).toFixed(1) + "px) scale(" + (1 + bass * .04).toFixed(3) + ")";
-    ghost.style.transform = (innerWidth < innerHeight ? "translateX(50%) " : "") + "translate(" + (-sx * 26).toFixed(1) + "px," + (-sy * 18).toFixed(1) + "px)";
+    if (ghost) ghost.style.transform = (innerWidth < innerHeight ? "translateX(50%) " : "") + "translate(" + (-sx * 26).toFixed(1) + "px," + (-sy * 18).toFixed(1) + "px)";
     tag.style.opacity = (.62 + .3 * Math.sin(a * 2)).toFixed(3);
     renderer.render(scene, camera);
     var nowMs = MANUAL ? 0 : performance.now();
@@ -350,7 +349,7 @@
     else if (name === "scene") { P.scene = parseInt(val, 10) || 0; switchScene(P.scene); }
     else if (name === "cycle") { P.cycle = parseFloat(val) || 0; lastSwitch = performance.now(); }
     else if (name === "accent") { var c = new THREE.Color(val); ACC.copy(c).lerp(new THREE.Color(0xffffff), .3); l1.color.copy(c); pm.color.copy(c).lerp(new THREE.Color(0xffffff), .45); rings.forEach(function (r) { r.material.color.copy(c).lerp(new THREE.Color(0xffffff), .3); }); document.documentElement.style.setProperty("--acc", val); }
-    else if (name === "ghost") { ghost.style.opacity = (parseFloat(val) / 100).toFixed(2); }
+    else if (name === "ghost" && ghost) { ghost.style.opacity = (parseFloat(val) / 100).toFixed(2); }
   };
 
   // ================= PWA (Android / iOS install) =================

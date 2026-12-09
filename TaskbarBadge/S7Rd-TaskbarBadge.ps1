@@ -64,6 +64,35 @@ $HostExe      = Join-Path $PSHOME 'powershell.exe'
 if (-not (Test-Path -LiteralPath $HostExe)) { $HostExe = Join-Path $PSHOME 'pwsh.exe' }
 if (-not (Test-Path -LiteralPath $HostExe)) { $HostExe = (Get-Process -Id $PID).Path }
 $MySession    = (Get-Process -Id $PID).SessionId
+$Launcher     = Join-Path $AppDir 'S7Rd-Launcher.exe'   # windowless: no PowerShell window ever appears
+
+function Install-Launcher {
+    # Compiles TaskbarBadge\S7Rd-Launcher.cs into a tiny windowless exe (Windows PowerShell 5.1 only).
+    $cs = Join-Path $PSScriptRoot 'S7Rd-Launcher.cs'
+    if (-not (Test-Path -LiteralPath $cs)) { Write-BadgeLog 'S7Rd-Launcher.cs not found - using powershell.exe directly.'; return }
+    if ($PSVersionTable.PSEdition -eq 'Core') { Write-BadgeLog 'Launcher needs Windows PowerShell 5.1 to compile - using powershell.exe directly.'; return }
+    $tmp = Join-Path $AppDir ('S7Rd-Launcher-' + [guid]::NewGuid().ToString('N') + '.exe')
+    try {
+        Add-Type -TypeDefinition (Get-Content -LiteralPath $cs -Raw) -OutputAssembly $tmp -OutputType WindowsApplication -ErrorAction Stop
+        try { Move-Item -LiteralPath $tmp -Destination $Launcher -Force -ErrorAction Stop }
+        catch { if (-not (Test-Path -LiteralPath $Launcher)) { throw } }   # old copy in use: keep it
+        Write-BadgeLog 'Windowless launcher built.'
+    } catch {
+        Write-BadgeLog ('Windowless launcher could not be built: ' + $_.Exception.Message)
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Get-LaunchCommand([string]$extra) {
+    # @(program, arguments): the windowless launcher when it exists, else hidden powershell.exe
+    if (Test-Path -LiteralPath $Launcher) {
+        $a = '"' + $AppPs1 + '"'
+        if ($extra) { $a += ' ' + $extra }
+        return @($Launcher, $a)
+    }
+    return @($HostExe, (Get-HostArgs $extra))
+}
 
 function Stop-Badge {
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
@@ -82,8 +111,9 @@ function New-BadgeShortcut([string]$Path, [string]$Extra, [string]$Desc) {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
         $ws = New-Object -ComObject WScript.Shell
         $lnk = $ws.CreateShortcut($Path)
-        $lnk.TargetPath = $HostExe
-        $lnk.Arguments = (Get-HostArgs $Extra)
+        $cmd = Get-LaunchCommand $Extra
+        $lnk.TargetPath = $cmd[0]
+        $lnk.Arguments = $cmd[1]
         $lnk.WorkingDirectory = $AppDir
         $lnk.WindowStyle = 7                      # minimized: no console flash
         $lnk.Description = $Desc
@@ -119,6 +149,7 @@ function Register-BadgeTask {
         $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
         $sid = $id.User.Value
         $start = (Get-Date).Date.ToString('yyyy-MM-ddTHH:mm:ss')
+        $taskCmd = Get-LaunchCommand ''
         $xml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -169,8 +200,8 @@ function Register-BadgeTask {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>$(ConvertTo-XmlText $HostExe)</Command>
-      <Arguments>$(ConvertTo-XmlText (Get-HostArgs ''))</Arguments>
+      <Command>$(ConvertTo-XmlText $taskCmd[0])</Command>
+      <Arguments>$(ConvertTo-XmlText $taskCmd[1])</Arguments>
       <WorkingDirectory>$(ConvertTo-XmlText $AppDir)</WorkingDirectory>
     </Exec>
   </Actions>
@@ -188,7 +219,8 @@ function Register-BadgeTask {
 }
 function Set-RunKeyBackup {
     # second autostart: at sign-in it hands over to the task (-Show), or runs the badge itself if there is no task
-    New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '-Show')) -PropertyType String -Force | Out-Null
+    $cmd = Get-LaunchCommand '-Show'
+    New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $cmd[0] + '" ' + $cmd[1]) -PropertyType String -Force | Out-Null
 }
 function Remove-BadgeTask {
     try { Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop } catch { }
@@ -211,7 +243,8 @@ function Start-BadgeProcess {
     if ($t -and $t.State -ne 'Disabled') {
         try { Start-ScheduledTask -InputObject $t -ErrorAction Stop; return } catch { }
     }
-    Start-Process -FilePath $HostExe -WindowStyle Hidden -ArgumentList (Get-HostArgs '')
+    $cmd = Get-LaunchCommand ''
+    Start-Process -FilePath $cmd[0] -WindowStyle Hidden -ArgumentList $cmd[1]
 }
 
 if ($ResetSettings) {
@@ -238,7 +271,10 @@ if ($Install) {
     $icoSrc = Join-Path (Split-Path -Parent $PSScriptRoot) 'Icons\S7Rd-App.ico'
     if (-not (Test-Path -LiteralPath $icoSrc)) { $icoSrc = Join-Path $PSScriptRoot 'Icons\S7Rd-App.ico' }
     if (Test-Path -LiteralPath $icoSrc) { Copy-Item -LiteralPath $icoSrc -Destination (Join-Path $AppDir 'S7Rd-App.ico') -Force }
-    Write-BadgeLog ('Install v8.1 from ' + $PSCommandPath)
+    $csSrc = Join-Path $PSScriptRoot 'S7Rd-Launcher.cs'
+    if (Test-Path -LiteralPath $csSrc) { Copy-Item -LiteralPath $csSrc -Destination (Join-Path $AppDir 'S7Rd-Launcher.cs') -Force }
+    Write-BadgeLog ('Install v8.2 from ' + $PSCommandPath)
+    Install-Launcher
     Set-RunKeyBackup
     if (Register-BadgeTask) {
         $how = 'permanent: scheduled task "' + $TaskName + '" starts it at sign-in and brings it back within 5 minutes'
@@ -350,6 +386,52 @@ public static class S7Win {
 }
 "@
 
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential)] public struct S7WRect { public int L, T, R, B; }
+[ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IS7DesktopWallpaper {
+    void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitorID, [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitorID);
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetMonitorDevicePathAt(uint monitorIndex);
+    uint GetMonitorDevicePathCount();
+    S7WRect GetMonitorRECT([MarshalAs(UnmanagedType.LPWStr)] string monitorID);
+    void SetBackgroundColor(uint color);
+    uint GetBackgroundColor();
+    void SetPosition(int position);
+    int GetPosition();
+    void SetSlideshow(IntPtr items);
+    IntPtr GetSlideshow();
+    void SetSlideshowOptions(int options, uint slideshowTick);
+    void GetSlideshowOptions(out int options, out uint slideshowTick);
+    void AdvanceSlideshow([MarshalAs(UnmanagedType.LPWStr)] string monitorID, int direction);
+    int GetStatus();
+    void Enable([MarshalAs(UnmanagedType.Bool)] bool enable);
+}
+[ComImport, Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD")] public class S7DesktopWallpaperCo { }
+public static class S7Quick {
+    static IS7DesktopWallpaper Dw() { return (IS7DesktopWallpaper)new S7DesktopWallpaperCo(); }
+    // true when a Windows slideshow is running and was advanced
+    public static bool NextSlide() {
+        var w = Dw();
+        try { if ((w.GetStatus() & 2) == 0) return false; w.AdvanceSlideshow(null, 0); return true; }
+        finally { Marshal.ReleaseComObject(w); }
+    }
+    public static void SetWallpaper(string path) {
+        var w = Dw();
+        try { w.SetWallpaper(null, path); } finally { Marshal.ReleaseComObject(w); }
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, UIntPtr w, string l, uint flags, uint timeout, out UIntPtr result);
+    public static void BroadcastSetting(string area) {
+        UIntPtr r; SendMessageTimeout((IntPtr)0xFFFF, 0x1A, UIntPtr.Zero, area, 2, 200, out r);
+    }
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+}
+"@
+
 # per-monitor DPI (Windows 10 1703+), falls back to system DPI
 try { if (-not [S7Win]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [void][S7Win]::SetProcessDPIAware() } } catch { try { [void][S7Win]::SetProcessDPIAware() } catch { } }
 
@@ -362,6 +444,7 @@ $script:Defaults = [ordered]@{
     Position = 'Start'; OffsetX = 14; OffsetY = 0
     Metrics = 'Off'
     AutoContrast = $true; HideFullscreen = $true; ClickThrough = $false; Tooltip = $true
+    AutoNight = $false; NightFrom = 19; NightTo = 7; Hotkeys = $true
 }
 $script:S = @{}
 foreach ($k in $script:Defaults.Keys) { $script:S[$k] = $script:Defaults[$k] }
@@ -764,6 +847,77 @@ function Update-Metrics {
     }
 }
 
+# ------------------------------------------------------------------ quick actions
+$WallFolder = Join-Path $env:SystemRoot 'Resources\Themes\S7Rd\Wallpapers'
+$StudioPs1  = Join-Path $env:ProgramData 'S7Rd\Installer\S7Rd-Studio.ps1'
+$PersKey    = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+
+function Invoke-NextWallpaper {
+    # the running Windows slideshow when there is one, otherwise the next picture in the S7R-d folder
+    try { if ([S7Quick]::NextSlide()) { return } } catch { Write-BadgeLog ('Next slide: ' + $_.Exception.Message) }
+    $pics = @(Get-ChildItem -LiteralPath $WallFolder -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -match '^\.(jpe?g|png|bmp)$' -and $_.BaseName -notmatch 'lock|login|logon' } | Sort-Object Name)
+    if ($pics.Count -eq 0) { return }
+    $cur = [string](Get-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallPaper -ErrorAction SilentlyContinue).WallPaper
+    $i = -1
+    for ($k = 0; $k -lt $pics.Count; $k++) { if ($pics[$k].FullName -ieq $cur) { $i = $k; break } }
+    $next = $pics[($i + 1) % $pics.Count].FullName
+    try { [S7Quick]::SetWallpaper($next) } catch { Write-BadgeLog ('Set wallpaper: ' + $_.Exception.Message) }
+}
+
+function Test-LightMode {
+    return ([int](Get-ItemProperty -Path $PersKey -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme -eq 1)
+}
+
+function Set-LightMode([bool]$Light) {
+    $v = [int]$Light
+    Set-ItemProperty -Path $PersKey -Name AppsUseLightTheme -Value $v -Type DWord -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path $PersKey -Name SystemUsesLightTheme -Value $v -Type DWord -ErrorAction SilentlyContinue
+    try { [S7Quick]::BroadcastSetting('ImmersiveColorSet') } catch { }
+}
+
+function Test-NightNow {
+    $h = (Get-Date).Hour; $a = [int]$script:S.NightFrom; $b = [int]$script:S.NightTo
+    if ($a -le $b) { return ($h -ge $a -and $h -lt $b) }
+    return ($h -ge $a -or $h -lt $b)
+}
+
+function Update-AutoNight([bool]$Force) {
+    # switches only when night starts or ends, so a manual change in between is respected
+    if (-not $script:S.AutoNight) { $script:lastNight = $null; return }
+    $n = Test-NightNow
+    if ($Force -or $n -ne $script:lastNight) {
+        $script:lastNight = $n
+        if ((Test-LightMode) -eq $n) { Set-LightMode (-not $n) }
+    }
+}
+
+function Start-S7Script([string]$Ps1) {
+    if (-not (Test-Path -LiteralPath $Ps1)) { return }
+    if (Test-Path -LiteralPath $Launcher) { Start-Process -FilePath $Launcher -ArgumentList ('"' + $Ps1 + '"') }
+    else { Start-Process -FilePath $HostExe -WindowStyle Hidden -ArgumentList ('-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $Ps1 + '"') }
+}
+
+# Ctrl+Alt+W next wallpaper, Ctrl+Alt+D dark/light, Ctrl+Alt+S Studio
+$script:HotkeyMap = @{ 1 = 0x57; 2 = 0x44; 3 = 0x53 }
+function Register-Hotkeys {
+    if (-not $script:hwnd) { return }
+    foreach ($id in $script:HotkeyMap.Keys) { [void][S7Quick]::UnregisterHotKey($script:hwnd, $id) }
+    if (-not $script:S.Hotkeys) { return }
+    $bad = @()
+    foreach ($id in $script:HotkeyMap.Keys) {
+        if (-not [S7Quick]::RegisterHotKey($script:hwnd, $id, 0x4003, [uint32]$script:HotkeyMap[$id])) { $bad += $id }
+    }
+    if ($bad.Count) { Write-BadgeLog ('Shortcut(s) already used by another app: ' + ($bad -join ',')) }
+}
+function Invoke-Hotkey([int]$Id) {
+    switch ($Id) {
+        1 { Invoke-NextWallpaper }
+        2 { Set-LightMode (-not (Test-LightMode)) }
+        3 { Start-S7Script $StudioPs1 }
+    }
+}
+
 # ------------------------------------------------------------------ context menu
 $menu = New-Object System.Windows.Controls.ContextMenu
 $miTitle = New-Object System.Windows.Controls.MenuItem; $miTitle.Header = 'S7R-d  BUILT DIFFERENT'; $miTitle.IsEnabled = $false
@@ -783,12 +937,30 @@ foreach ($pair in @(@('3D', 'Extruded 3D'), @('Glass', 'Glass pill'), @('Chrome'
     $mi.Add_Click({ $script:S.Finish = [string]$this.Tag; Save-Settings; Update-Look; Update-Metrics })
     [void]$miLook.Items.Add($mi); $script:lookItems += $mi
 }
+$miQuick = New-Object System.Windows.Controls.MenuItem; $miQuick.Header = 'Quick actions'
+$qNext = New-Object System.Windows.Controls.MenuItem; $qNext.Header = 'Next wallpaper'; $qNext.InputGestureText = 'Ctrl+Alt+W'
+$qNext.Add_Click({ Invoke-NextWallpaper })
+$qMode = New-Object System.Windows.Controls.MenuItem; $qMode.Header = 'Light mode'; $qMode.IsCheckable = $true; $qMode.InputGestureText = 'Ctrl+Alt+D'
+$qMode.Add_Click({ Set-LightMode ([bool]$this.IsChecked) })
+$qNight = New-Object System.Windows.Controls.MenuItem; $qNight.IsCheckable = $true
+$qNight.Add_Click({ $script:S.AutoNight = [bool]$this.IsChecked; Save-Settings; Update-AutoNight $true })
+$qStudio = New-Object System.Windows.Controls.MenuItem; $qStudio.Header = 'Open S7R-d Studio'; $qStudio.InputGestureText = 'Ctrl+Alt+S'
+$qStudio.Add_Click({ Start-S7Script $StudioPs1 })
+$qFolder = New-Object System.Windows.Controls.MenuItem; $qFolder.Header = 'Open wallpapers folder'
+$qFolder.Add_Click({ if (Test-Path -LiteralPath $WallFolder) { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $WallFolder + '"') } })
+$qKeys = New-Object System.Windows.Controls.MenuItem; $qKeys.Header = 'Keyboard shortcuts'; $qKeys.IsCheckable = $true
+$qKeys.Add_Click({ $script:S.Hotkeys = [bool]$this.IsChecked; Save-Settings; Register-Hotkeys })
+foreach ($q in @($qNext, $qMode, $qNight, (New-Object System.Windows.Controls.Separator), $qStudio, $qFolder, (New-Object System.Windows.Controls.Separator), $qKeys)) { [void]$miQuick.Items.Add($q) }
 $miExit = New-Object System.Windows.Controls.MenuItem; $miExit.Header = 'Hide until next sign-in'
 $miExit.Add_Click({ $script:userHidden = $true; $script:win.Visibility = 'Hidden' })
-[void]$menu.Items.Add($miTitle); [void]$menu.Items.Add($miOpt); [void]$menu.Items.Add($miLook); [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
+[void]$menu.Items.Add($miTitle); [void]$menu.Items.Add($miQuick); [void]$menu.Items.Add($miOpt); [void]$menu.Items.Add($miLook); [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
 [void]$menu.Items.Add($miPause); [void]$menu.Items.Add($miMet); [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator)); [void]$menu.Items.Add($miExit)
 $menu.Add_Opened({
     $miMet.IsChecked = ($script:S.Metrics -ne 'Off')
+    $qMode.IsChecked = (Test-LightMode)
+    $qNight.IsChecked = [bool]$script:S.AutoNight
+    $qNight.Header = ('Auto dark at night ({0}:00 - {1}:00)' -f $script:S.NightFrom, $script:S.NightTo)
+    $qKeys.IsChecked = [bool]$script:S.Hotkeys
     foreach ($mi in $script:lookItems) { $mi.IsChecked = ([string]$mi.Tag -eq [string]$script:S.Finish) }
 })
 $script:win.ContextMenu = $menu
@@ -991,6 +1163,15 @@ $script:win.Add_SourceInitialized({
     $ex = $ex -bor 0x80 -bor 0x08000000          # TOOLWINDOW (no Alt-Tab) | NOACTIVATE (never steals focus)
     if ($script:S.ClickThrough) { $ex = $ex -bor 0x20 }
     [void][S7Win]::SetWindowLong($script:hwnd, -20, $ex)
+    try {
+        $src = [System.Windows.Interop.HwndSource]::FromHwnd($script:hwnd)
+        $src.AddHook([System.Windows.Interop.HwndSourceHook] {
+            param($h, $msg, $wp, $lp, $handled)
+            if ($msg -eq 0x0312) { try { Invoke-Hotkey ([int]$wp) | Out-Null } catch { Write-BadgeLog ('Shortcut: ' + $_.Exception.Message) } }
+            return [IntPtr]::Zero
+        })
+        Register-Hotkeys
+    } catch { Write-BadgeLog ('Shortcuts unavailable: ' + $_.Exception.Message) }
 })
 $script:win.Add_SizeChanged({ $script:lastRect = $null; Update-Placement })
 $script:win.Add_DpiChanged({ $script:lastRect = $null; Update-Placement })
@@ -1031,6 +1212,8 @@ $script:win.Add_ContentRendered({
     $script:slow.Add_Tick({
         try {
             Update-Metrics
+            $min = (Get-Date).ToString('HHmm')
+            if ($min -ne $script:nightMinute) { $script:nightMinute = $min; Update-AutoNight $false }
             $acc = (Get-WinAccent) -join ','
             $lt = Test-LightTaskbar
             if ($acc -ne $script:lastAccent -or $lt -ne $script:lastLight) { Update-Look }
