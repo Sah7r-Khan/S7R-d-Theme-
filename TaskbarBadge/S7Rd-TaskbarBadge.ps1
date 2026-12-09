@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    S7R-d [BUILT DIFFERENT] - Taskbar Badge v7
+    S7R-d [BUILT DIFFERENT] - Taskbar Badge v7.1
     Shows the S7R-d name and bolt directly on the Windows taskbar: NO background, no box,
     only glowing text and the bolt symbol, with a full options window and live behaviour.
 
@@ -17,6 +17,12 @@
     .\S7Rd-TaskbarBadge.ps1 -Options      # open the options window (starts the badge if needed)
     .\S7Rd-TaskbarBadge.ps1 -ResetSettings
     .\S7Rd-TaskbarBadge.ps1 -Uninstall    # stop, remove autostart, shortcuts, files and settings
+    .\S7Rd-TaskbarBadge.ps1 -Install -NoStart   # used by Install-S7RdTheme.ps1 (it starts the badge itself)
+
+.NOTES
+    v7.1: installed automatically by the main theme installer; -NoStart; a "S7R-d Taskbar Badge"
+    Start-menu shortcut to bring the badge back after closing it; stop/uninstall only touch YOUR
+    session; always launched with Windows PowerShell (not ISE/VS Code); live clock option.
 #>
 [CmdletBinding()]
 param(
@@ -25,6 +31,7 @@ param(
     [switch]$Options,
     [switch]$ResetSettings,
     [switch]$ClickThrough,
+    [switch]$NoStart,
     [string]$Text,
     # v6 parameters, accepted and ignored so old shortcuts keep working
     [string]$Style,
@@ -39,11 +46,17 @@ $RunKey       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName      = 'S7Rd-TaskbarBadge'
 $MenuDir      = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\S7R-d'
 $MenuLink     = Join-Path $MenuDir 'S7R-d Taskbar Badge Options.lnk'
-$HostExe      = (Get-Process -Id $PID).Path
+$MenuStart    = Join-Path $MenuDir 'S7R-d Taskbar Badge.lnk'
+$LaunchLink   = Join-Path $AppDir 'Start S7R-d Taskbar Badge.lnk'
+# Always Windows PowerShell (or pwsh), never the current host (ISE, VS Code, ...)
+$HostExe      = Join-Path $PSHOME 'powershell.exe'
+if (-not (Test-Path -LiteralPath $HostExe)) { $HostExe = Join-Path $PSHOME 'pwsh.exe' }
+if (-not (Test-Path -LiteralPath $HostExe)) { $HostExe = (Get-Process -Id $PID).Path }
+$MySession    = (Get-Process -Id $PID).SessionId
 
 function Stop-Badge {
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like '*S7Rd-TaskbarBadge.ps1*' -and $_.ProcessId -ne $PID } |
+        Where-Object { $_.CommandLine -like '*S7Rd-TaskbarBadge.ps1*' -and $_.ProcessId -ne $PID -and $_.SessionId -eq $MySession } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
@@ -53,19 +66,26 @@ function Get-HostArgs([string]$extra) {
     return $a
 }
 
-function New-OptionsShortcut {
+function New-BadgeShortcut([string]$Path, [string]$Extra, [string]$Desc) {
     try {
-        New-Item -ItemType Directory -Force -Path $MenuDir | Out-Null
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
         $ws = New-Object -ComObject WScript.Shell
-        $lnk = $ws.CreateShortcut($MenuLink)
+        $lnk = $ws.CreateShortcut($Path)
         $lnk.TargetPath = $HostExe
-        $lnk.Arguments = (Get-HostArgs '-Options')
+        $lnk.Arguments = (Get-HostArgs $Extra)
         $lnk.WorkingDirectory = $AppDir
-        $lnk.Description = 'S7R-d taskbar badge options'
+        $lnk.WindowStyle = 7                      # minimized: no console flash
+        $lnk.Description = $Desc
         $ico = Join-Path $AppDir 'S7Rd-App.ico'
         if (Test-Path -LiteralPath $ico) { $lnk.IconLocation = $ico + ',0' }
         $lnk.Save()
     } catch { }
+}
+
+function New-OptionsShortcut {
+    New-BadgeShortcut $MenuLink '-Options' 'S7R-d taskbar badge options'
+    New-BadgeShortcut $MenuStart '' 'Start the S7R-d taskbar badge'
+    New-BadgeShortcut $LaunchLink '' 'Start the S7R-d taskbar badge'
 }
 
 if ($ResetSettings) {
@@ -77,7 +97,8 @@ if ($ResetSettings) {
 if ($Uninstall) {
     Stop-Badge
     Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $MenuLink) { Remove-Item -LiteralPath $MenuLink -Force -ErrorAction SilentlyContinue }
+    foreach ($l in $MenuLink, $MenuStart) { if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force -ErrorAction SilentlyContinue } }
+    if ((Test-Path -LiteralPath $MenuDir) -and -not (Get-ChildItem -LiteralPath $MenuDir -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $MenuDir -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $AppDir) { Remove-Item -LiteralPath $AppDir -Recurse -Force -ErrorAction SilentlyContinue }
     Write-Host 'S7R-d taskbar badge removed (autostart, shortcut, files and settings).' -ForegroundColor Green
     return
@@ -92,6 +113,10 @@ if ($Install) {
     if (Test-Path -LiteralPath $icoSrc) { Copy-Item -LiteralPath $icoSrc -Destination (Join-Path $AppDir 'S7Rd-App.ico') -Force }
     New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '')) -PropertyType String -Force | Out-Null
     New-OptionsShortcut
+    if ($NoStart) {
+        Write-Host 'S7R-d taskbar badge installed (autostart at every sign-in).' -ForegroundColor Green
+        return
+    }
     Start-Process -FilePath $HostExe -WindowStyle Hidden -ArgumentList (Get-HostArgs '')
     Write-Host 'S7R-d taskbar badge installed. It starts now and at every sign-in.' -ForegroundColor Green
     Write-Host 'Options: double-click the badge, or Start menu > S7R-d > "S7R-d Taskbar Badge Options".' -ForegroundColor DarkGray
@@ -481,6 +506,7 @@ function Update-Metrics {
     $cpu = [S7Win]::Cpu(); $ram = [S7Win]::Ram()
     if ($S.Metrics -eq 'CPU') { $script:ui.Metric.Text = ('CPU ' + $cpu + '%') }
     elseif ($S.Metrics -eq 'CPU+RAM') { $script:ui.Metric.Text = ('CPU ' + $cpu + '%  RAM ' + $ram + '%') }
+    elseif ($S.Metrics -eq 'Clock') { $script:ui.Metric.Text = (Get-Date -Format 'HH:mm  ddd d MMM') }
     if ($script:tip) {
         $script:tip.Content = ('S7R-d  |  BUILT DIFFERENT' + "`n" + 'CPU ' + $cpu + '%   RAM ' + $ram + '%' + "`n" + (Get-Date -Format 'ddd d MMM  HH:mm') + "`n" + 'Double-click: options   Right-click: menu')
     }
@@ -581,7 +607,7 @@ $optXaml = @'
         <TextBlock x:Name="lbOffY" Grid.Row="3" Grid.Column="2" Text="0" VerticalAlignment="Center" HorizontalAlignment="Right"/>
         <TextBlock Grid.Row="4" Text="Live info" VerticalAlignment="Center"/>
         <ComboBox x:Name="cbMet" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Height="24">
-          <ComboBoxItem Content="Off"/><ComboBoxItem Content="CPU"/><ComboBoxItem Content="CPU + RAM"/>
+          <ComboBoxItem Content="Off"/><ComboBoxItem Content="CPU"/><ComboBoxItem Content="CPU + RAM"/><ComboBoxItem Content="Clock and date"/>
         </ComboBox>
       </Grid>
 
@@ -618,21 +644,27 @@ function Set-Setting([string]$k, $v) {
     $script:saveTimer.Stop(); $script:saveTimer.Start()
 }
 
+function Get-Idx([hashtable]$Map, $Value) {
+    $k = [string]$Value
+    if ($Map.ContainsKey($k)) { return [int]$Map[$k] }
+    return 0                                  # unknown / hand-edited value: first entry
+}
+
 function Sync-OptionsUi {
     $S = $script:S; $o = $script:o
     $script:loading = $true
-    $o.cbStyle.SelectedIndex = @{ BoltText = 0; TextOnly = 1; BoltOnly = 2 }[[string]$S.Style]
+    $o.cbStyle.SelectedIndex = Get-Idx @{ BoltText = 0; TextOnly = 1; BoltOnly = 2 } $S.Style
     $o.tbText.Text = [string]$S.Text
     $o.slSize.Value = [double]$S.FontSize; $o.lbSize.Text = [string][int]$S.FontSize
-    $o.cbColor.SelectedIndex = @{ Accent = 0; Violet = 1; White = 2; Custom = 3 }[[string]$S.Color]
+    $o.cbColor.SelectedIndex = Get-Idx @{ Accent = 0; Violet = 1; White = 2; Custom = 3 } $S.Color
     $o.tbHex.Text = [string]$S.CustomHex; $o.tbHex.IsEnabled = ($S.Color -eq 'Custom')
     $o.slOpacity.Value = [double]$S.Opacity; $o.lbOpacity.Text = ([string][int]$S.Opacity + '%')
     $o.chGlow.IsChecked = [bool]$S.Glow; $o.slGlow.Value = [double]$S.GlowStrength; $o.lbGlow.Text = ([string][int]$S.GlowStrength + '%'); $o.slGlow.IsEnabled = [bool]$S.Glow
-    $o.cbAnim.SelectedIndex = @{ Both = 0; Shimmer = 1; Pulse = 2; None = 3 }[[string]$S.Animation]
-    $o.cbPos.SelectedIndex = @{ Start = 0; Left = 1; Right = 2 }[[string]$S.Position]
+    $o.cbAnim.SelectedIndex = Get-Idx @{ Both = 0; Shimmer = 1; Pulse = 2; None = 3 } $S.Animation
+    $o.cbPos.SelectedIndex = Get-Idx @{ Start = 0; Left = 1; Right = 2 } $S.Position
     $o.slOffX.Value = [double]$S.OffsetX; $o.lbOffX.Text = [string][int]$S.OffsetX
     $o.slOffY.Value = [double]$S.OffsetY; $o.lbOffY.Text = [string][int]$S.OffsetY
-    $o.cbMet.SelectedIndex = @{ Off = 0; CPU = 1; 'CPU+RAM' = 2 }[[string]$S.Metrics]
+    $o.cbMet.SelectedIndex = Get-Idx @{ Off = 0; CPU = 1; 'CPU+RAM' = 2; Clock = 3 } $S.Metrics
     $o.chContrast.IsChecked = [bool]$S.AutoContrast
     $o.chFull.IsChecked = [bool]$S.HideFullscreen
     $o.chTip.IsChecked = [bool]$S.Tooltip
@@ -668,7 +700,7 @@ function Show-Options {
     $o.cbPos.Add_SelectionChanged({ if ($script:o.cbPos.SelectedIndex -ge 0) { Set-Setting 'Position' (@('Start', 'Left', 'Right')[$script:o.cbPos.SelectedIndex]) } })
     $o.slOffX.Add_ValueChanged({ $script:o.lbOffX.Text = [string][int]$script:o.slOffX.Value; Set-Setting 'OffsetX' ([int]$script:o.slOffX.Value) })
     $o.slOffY.Add_ValueChanged({ $script:o.lbOffY.Text = [string][int]$script:o.slOffY.Value; Set-Setting 'OffsetY' ([int]$script:o.slOffY.Value) })
-    $o.cbMet.Add_SelectionChanged({ if ($script:o.cbMet.SelectedIndex -ge 0) { Set-Setting 'Metrics' (@('Off', 'CPU', 'CPU+RAM')[$script:o.cbMet.SelectedIndex]) } })
+    $o.cbMet.Add_SelectionChanged({ if ($script:o.cbMet.SelectedIndex -ge 0) { Set-Setting 'Metrics' (@('Off', 'CPU', 'CPU+RAM', 'Clock')[$script:o.cbMet.SelectedIndex]) } })
     $o.chContrast.Add_Click({ Set-Setting 'AutoContrast' ([bool]$script:o.chContrast.IsChecked) })
     $o.chFull.Add_Click({ Set-Setting 'HideFullscreen' ([bool]$script:o.chFull.IsChecked) })
     $o.chTip.Add_Click({ Set-Setting 'Tooltip' ([bool]$script:o.chTip.IsChecked) })

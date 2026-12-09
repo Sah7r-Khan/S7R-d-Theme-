@@ -1,12 +1,25 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    S7R-d [BUILT DIFFERENT] - Windows 11 Theme Installer (v6.0)
+    S7R-d [BUILT DIFFERENT] - Windows 11 Theme Installer (v8.1)
 
 .DESCRIPTION
     Installs and applies the S7R-d theme: wallpapers (static or slideshow), accent
     color, dark/light mode, lock screen, sound scheme, Recycle Bin icons.
     100% local: this script makes NO network connections and sends NO data anywhere.
+
+    v8.1 adds
+      - The S7R-d taskbar badge is installed automatically (glowing S7R-d + bolt next to
+        the Start button, follows accent/dark mode live). Skip it with -SkipTaskbarBadge.
+        It is started as the signed-in user (never elevated) and removed by -Uninstall.
+      - S7R-d Studio (live theme editor) added to Start > S7R-d when present in the package
+      - Windows 11 AccentPalette + Start/taskbar shades written, so every accent surface matches
+      - Explorer restart and desktop-owner check limited to YOUR session (other signed-in
+        users are no longer affected)
+      - -SkipWallpaper is honored by the generated .theme file
+      - Elevation always relaunches Windows PowerShell (works from ISE / VS Code too)
+      - Uninstall deletes (Default) values it created instead of leaving them empty
+      - Cursor backgrounds are made transparent automatically (Repair-S7RdCursors.ps1)
 
     v6.0 adds
       - 17 matching mouse cursors (2 animated), smaller and sharper
@@ -45,6 +58,7 @@
 .PARAMETER Force              Continue even if the desktop user differs from the admin user.
 .PARAMETER NoPause            Do not wait for Enter at the end of an elevated window.
 .PARAMETER PcName            New computer name (default S7R-d, max 15 chars, letters/digits/hyphen). Needs a restart.
+.PARAMETER SkipTaskbarBadge     Do not install the S7R-d taskbar badge (TaskbarBadge\S7Rd-TaskbarBadge.ps1).
 .PARAMETER SkipCursors / SkipBranding / SkipPcName   Skip the cursor set, the OEM/owner/label branding, or the PC rename.
 .PARAMETER SkipWallpaper / SkipAccent / SkipLockScreen / SkipSounds / SkipIcons / SkipThemeFile
                               Skip individual components.
@@ -94,13 +108,14 @@ param(
     [switch]$SkipStartMenu,
     [switch]$SkipAccountPicture,
     [switch]$SkipPcName,
+    [switch]$SkipTaskbarBadge,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]{0,14}$')][string]$PcName = 'S7R-d',
     [switch]$Elevated
 )
 
 $ErrorActionPreference = 'Stop'
 $script:DryRun = [bool]$DryRun
-$Version = '8.0'
+$Version = '8.1'
 
 # ---------------------------------------------------------------
 # Constants and paths
@@ -158,6 +173,20 @@ $CursorMap     = [ordered]@{
 # v6.1: animated glint on Arrow and Hand (use -StaticCursors for plain, non-animated ones)
 if (-not $StaticCursors) { $CursorMap['Arrow'] = 'S7Rd-ArrowGlint.ani'; $CursorMap['Hand'] = 'S7Rd-HandGlint.ani' }
 $script:OldPcName = $null
+
+# Always relaunch/shortcut Windows PowerShell (or pwsh), never the current host (ISE, VS Code...)
+$PsExe = Join-Path $PSHOME 'powershell.exe'
+if (-not (Test-Path -LiteralPath $PsExe)) { $PsExe = Join-Path $PSHOME 'pwsh.exe' }
+if (-not (Test-Path -LiteralPath $PsExe)) { $PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
+$MySession     = (Get-Process -Id $PID).SessionId
+$BadgeSrc      = Join-Path $PSScriptRoot 'TaskbarBadge\S7Rd-TaskbarBadge.ps1'
+$BadgeAppDir   = Join-Path $env:LOCALAPPDATA 'S7Rd\TaskbarBadge'
+$BadgeInstalled = Join-Path $BadgeAppDir 'S7Rd-TaskbarBadge.ps1'
+$BadgeLauncher = Join-Path $BadgeAppDir 'Start S7R-d Taskbar Badge.lnk'
+$BadgeRunKey   = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$StudioSrc     = Join-Path $PSScriptRoot 'S7Rd-Studio.ps1'
+$StudioCopy    = Join-Path $AppRoot 'Installer\S7Rd-Studio.ps1'
+$script:StartBadgeAtEnd = $false
 $script:NewPcName = $null
 
 $SoundMap = @(
@@ -198,7 +227,7 @@ $script:Checks        = New-Object System.Collections.Generic.List[object]
 $script:BackupEntries = New-Object System.Collections.Generic.List[object]
 $script:BackupIndex   = @{}
 $script:StepNo        = 0
-$script:StepTotal     = 13
+$script:StepTotal     = 14
 
 # ---------------------------------------------------------------
 # Helpers: output
@@ -283,17 +312,42 @@ function ConvertTo-DWord {
     return [BitConverter]::ToInt32([BitConverter]::GetBytes($Value), 0)
 }
 
+function Get-MixedColor {
+    param([int[]]$A, [int[]]$B, [double]$T)
+    return @([int][Math]::Round($A[0] + ($B[0] - $A[0]) * $T), [int][Math]::Round($A[1] + ($B[1] - $A[1]) * $T), [int][Math]::Round($A[2] + ($B[2] - $A[2]) * $T))
+}
+
 function Get-AccentValues {
     param([string]$Hex)
     $h = $Hex.TrimStart('#')
     $r = [Convert]::ToInt32($h.Substring(0, 2), 16)
     $g = [Convert]::ToInt32($h.Substring(2, 2), 16)
     $b = [Convert]::ToInt32($h.Substring(4, 2), 16)
+    $base = @($r, $g, $b)
+    # Windows 11 AccentPalette: 8 x RGBA = light3, light2, light1, base, dark1, dark2, dark3, extra
+    $shades = @(
+        (Get-MixedColor $base @(255, 255, 255) 0.60),
+        (Get-MixedColor $base @(255, 255, 255) 0.40),
+        (Get-MixedColor $base @(255, 255, 255) 0.20),
+        $base,
+        (Get-MixedColor $base @(0, 0, 0) 0.12),
+        (Get-MixedColor $base @(0, 0, 0) 0.35),
+        (Get-MixedColor $base @(0, 0, 0) 0.60),
+        @(0xF7, 0x63, 0x0C)
+    )
+    $palette = New-Object byte[] 32
+    for ($i = 0; $i -lt 8; $i++) {
+        $palette[$i * 4] = [byte]$shades[$i][0]; $palette[$i * 4 + 1] = [byte]$shades[$i][1]
+        $palette[$i * 4 + 2] = [byte]$shades[$i][2]; $palette[$i * 4 + 3] = 0
+    }
+    $d1 = $shades[4]
     # ColorizationColor = 0xAARRGGBB ; AccentColor / AccentColorMenu = 0xAABBGGRR
     [pscustomobject]@{
-        Hex  = $h.ToUpper()
-        Argb = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $r, $g, $b), 16)
-        Abgr = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $b, $g, $r), 16)
+        Hex       = $h.ToUpper()
+        Argb      = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $r, $g, $b), 16)
+        Abgr      = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $b, $g, $r), 16)
+        StartAbgr = [Convert]::ToUInt32(('FF{0:X2}{1:X2}{2:X2}' -f $d1[2], $d1[1], $d1[0]), 16)
+        Palette   = $palette
     }
 }
 
@@ -458,7 +512,7 @@ function New-ThemeFile {
     $L.Add('ThemeId=' + $ThemeGuid)
     $L.Add('')
     $L.Add('[Control Panel\Desktop]')
-    if ($WallSet.Hero) {
+    if ($WallSet.Hero -and -not $SkipWallpaper) {
         $L.Add('Wallpaper=' + (Join-Path $WallDest $WallSet.Hero.Name))
     }
     $L.Add('TileWallpaper=0')
@@ -639,6 +693,13 @@ function Invoke-Verify {
         $pn = Get-RegVal $KeyPcName 'ComputerName'
         Add-Check "PC name = $PcName" ($pn -ieq $PcName) "$pn (restart needed if just changed)"
     }
+    if (-not $SkipTaskbarBadge) {
+        $runVal = Get-RegVal $BadgeRunKey 'S7Rd-TaskbarBadge'
+        Add-Check 'Taskbar badge installed (autostart)' ((Test-Path -LiteralPath $BadgeInstalled) -and [bool]$runVal) "$BadgeInstalled"
+        $running = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like '*S7Rd-TaskbarBadge.ps1*' -and $_.CommandLine -notlike '*-Install*' -and $_.SessionId -eq $MySession }).Count
+        Add-Check 'Taskbar badge running' ($running -gt 0) "$running process(es)"
+    }
     Add-Check 'Backup available for uninstall' (Test-Path -LiteralPath $BackupFile) $BackupFile
 
     ($script:Checks | Format-Table -AutoSize | Out-String).TrimEnd() | Write-Host
@@ -668,7 +729,7 @@ if (-not $script:DryRun -and -not (Test-IsAdmin)) {
     }
     $fwd += '-Elevated'
     try {
-        Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $fwd -WorkingDirectory $PSScriptRoot -Verb RunAs
+        Start-Process -FilePath $PsExe -ArgumentList $fwd -WorkingDirectory $PSScriptRoot -Verb RunAs
     } catch {
         Write-S7 'Elevation was cancelled. Nothing was changed.' 'ERR'
         exit 1
@@ -703,8 +764,17 @@ function Invoke-Uninstall {
             try {
                 if ($script:DryRun) { Write-S7 "DRY-RUN restore $($e.Path) [$($e.Name)]"; continue }
                 if (-not $e.Existed) {
-                    if ((Test-Path -LiteralPath $e.Path) -and ($e.Name -ne '(Default)')) {
-                        Remove-ItemProperty -LiteralPath $e.Path -Name $e.Name -ErrorAction SilentlyContinue
+                    if (Test-Path -LiteralPath $e.Path) {
+                        if ($e.Name -eq '(Default)') {
+                            # Remove-ItemProperty cannot delete a (Default) value; use .NET (empty name)
+                            $k = Get-Item -LiteralPath $e.Path
+                            $hive = if ($k.Name -like 'HKEY_LOCAL_MACHINE\*') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
+                            $sub = $k.Name.Substring($k.Name.IndexOf('\') + 1)
+                            $nk = $hive.OpenSubKey($sub, $true)
+                            if ($nk) { try { $nk.DeleteValue('', $false) } finally { $nk.Close() } }
+                        } else {
+                            Remove-ItemProperty -LiteralPath $e.Path -Name $e.Name -ErrorAction SilentlyContinue
+                        }
                     }
                     continue
                 }
@@ -760,6 +830,9 @@ function Invoke-Uninstall {
     foreach ($z in 32, 40, 48, 96, 192, 208, 240, 448) { Remove-Safe (Join-Path $env:PUBLIC "AccountPictures\$mySid\S7Rd-Account-$z.png") }
     Remove-Safe (Join-Path $AppRoot 'AccountPicture')
     Add-Result 'Icons / Start menu' 'RESTORED'
+
+    Show-Step 'Removing the S7R-d taskbar badge'
+    Remove-TaskbarBadge
 
     Show-Step 'Removing S7R-d sound scheme keys'
     foreach ($m in $SoundMap) {
@@ -944,6 +1017,43 @@ function Set-AccountPicture {
 }
 
 # ---------------------------------------------------------------
+# v8.1 helpers: taskbar badge
+# ---------------------------------------------------------------
+function Start-TaskbarBadge {
+    # Opening the launcher shortcut through Explorer runs the badge as the signed-in user
+    # (medium integrity) even though this installer window is elevated.
+    if (-not (Test-Path -LiteralPath $BadgeLauncher)) { return }
+    for ($i = 0; $i -lt 20; $i++) {
+        if (@(Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $MySession }).Count -gt 0) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    Start-Sleep -Seconds 2   # let the taskbar finish loading so the badge finds the Start button
+    try {
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$BadgeLauncher`""
+        Write-S7 'Taskbar badge started.' 'OK'
+    } catch { Write-S7 "Taskbar badge will appear at next sign-in ($($_.Exception.Message))." 'WARN' }
+}
+
+function Remove-TaskbarBadge {
+    $src = if (Test-Path -LiteralPath $BadgeInstalled) { $BadgeInstalled } elseif (Test-Path -LiteralPath $BadgeSrc) { $BadgeSrc } else { $null }
+    if (-not $src) {
+        Remove-ItemProperty -Path $BadgeRunKey -Name 'S7Rd-TaskbarBadge' -ErrorAction SilentlyContinue
+        Add-Result 'Taskbar badge' 'SKIPPED' 'not installed'
+        return
+    }
+    if ($script:DryRun) { Write-S7 "DRY-RUN remove taskbar badge ($BadgeAppDir)"; Add-Result 'Taskbar badge' 'DRY-RUN'; return }
+    try {
+        # run a temp copy: the uninstaller deletes its own folder
+        $tmp = Join-Path $env:TEMP ('S7Rd-TaskbarBadge-uninstall-' + $Stamp + '.ps1')
+        Copy-Item -LiteralPath $src -Destination $tmp -Force
+        $out = & $PsExe -NoProfile -ExecutionPolicy Bypass -File $tmp -Uninstall 2>&1
+        foreach ($l in @($out)) { if ("$l".Trim()) { Write-S7 "badge: $l" 'INFO' } }
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        Add-Result 'Taskbar badge' 'REMOVED'
+    } catch { Write-S7 "Taskbar badge: $($_.Exception.Message)" 'WARN'; Add-Result 'Taskbar badge' 'WARN' }
+}
+
+# ---------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------
 function Invoke-Install {
@@ -962,7 +1072,7 @@ function Invoke-Install {
     $shellUser = $null
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     try {
-        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1
+        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$MySession" | Select-Object -First 1
         if ($ex) {
             $o = Invoke-CimMethod -InputObject $ex -MethodName GetOwner
             $shellUser = "$($o.Domain)\$($o.User)"
@@ -978,7 +1088,7 @@ function Invoke-Install {
 
     $wallSet = [pscustomobject]@{ Lock = $null; Hero = $null; Walls = @() }
     if (Test-Asset $wallSrc 'Wallpapers folder') { $wallSet = Get-WallpaperSet $wallSrc }
-    $useSlide = (-not $NoSlideshow) -and (-not $SkipThemeFile) -and ($wallSet.Walls.Count -ge 2)
+    $useSlide = (-not $NoSlideshow) -and (-not $SkipThemeFile) -and (-not $SkipWallpaper) -and ($wallSet.Walls.Count -ge 2)
     if ($useSlide) { Write-S7 "Slideshow: $($wallSet.Walls.Count) images, every $SlideshowMinutes min$(if ($Shuffle) { ', shuffled' })." 'INFO' }
 
     if ($RestorePoint -and -not $script:DryRun) {
@@ -1054,7 +1164,8 @@ function Invoke-Install {
         Set-RegValue $KeyDwm    'AccentColor'       (ConvertTo-DWord $accent.Abgr) 'DWord'
         Set-RegValue $KeyDwm    'ColorPrevalence'   1 'DWord'
         Set-RegValue $KeyAccent 'AccentColorMenu'   (ConvertTo-DWord $accent.Abgr) 'DWord'
-        Set-RegValue $KeyAccent 'StartColorMenu'    (ConvertTo-DWord $accent.Abgr) 'DWord'
+        Set-RegValue $KeyAccent 'StartColorMenu'    (ConvertTo-DWord $accent.StartAbgr) 'DWord'
+        Set-RegValue $KeyAccent 'AccentPalette'     $accent.Palette 'Binary'
         Set-RegValue $KeyPers   'ColorPrevalence'   1 'DWord'
         Write-S7 "Accent color set to #$($accent.Hex)." 'OK'
         Add-Result 'Accent' 'OK' "#$($accent.Hex)"
@@ -1206,6 +1317,15 @@ function Invoke-Install {
     if ($curOk) {
         New-Dir $CursorDest
         foreach ($cf in @(Get-ChildItem -LiteralPath $curSrc -File)) { Copy-Asset $cf.FullName $CursorDest }
+        # v8.1: make every cursor background transparent (fixes solid black/white squares) on the
+        # INSTALLED copies only, so the package files and SHA256SUMS.txt stay unchanged
+        $repair = Join-Path $PSScriptRoot 'Repair-S7RdCursors.ps1'
+        if ((Test-Path -LiteralPath $repair) -and -not $script:DryRun) {
+            try {
+                $rOut = & $PsExe -NoProfile -ExecutionPolicy Bypass -File $repair -Path $CursorDest 2>&1
+                foreach ($l in @($rOut)) { if ("$l".Trim()) { Write-S7 ("cursor: " + "$l".Trim()) 'INFO' } }
+            } catch { Write-S7 "Cursor transparency repair skipped: $($_.Exception.Message)" 'WARN' }
+        }
         $curPaths = @()
         foreach ($ck in $CursorMap.Keys) {
             $cp = Join-Path $CursorDest $CursorMap[$ck]
@@ -1276,9 +1396,13 @@ function Invoke-Install {
             New-Dir (Split-Path $InstallerCopy)
             Copy-Asset (Join-Path $PSScriptRoot 'Install-S7RdTheme.ps1') $InstallerCopy
             $appIco = Join-Path $IconDest 'S7Rd-App.ico'
-            $psx = (Get-Process -Id $PID).Path
+            $psx = $PsExe
             New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Wallpapers.lnk') 'explorer.exe' "`"$WallDest`"" $appIco 'S7R-d wallpapers folder'
             New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Theme - Verify.lnk') $psx "-NoProfile -ExecutionPolicy Bypass -File `"$InstallerCopy`" -Verify" $appIco 'Check that the S7R-d theme is applied'
+            if (Test-Path -LiteralPath $StudioSrc) {
+                Copy-Asset $StudioSrc $StudioCopy
+                New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Studio.lnk') $psx "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$StudioCopy`"" $appIco 'S7R-d Studio - live theme editor (accent, wallpaper, taskbar, profiles)'
+            }
             New-S7Shortcut (Join-Path $StartMenuDir 'S7R-d Theme - Uninstall.lnk') $psx "-NoProfile -ExecutionPolicy Bypass -File `"$InstallerCopy`" -Uninstall" $appIco 'Remove the S7R-d theme and restore your old settings'
             Write-S7 "Start menu folder 'S7R-d' created (All apps > S7R-d). Right-click an item > Pin to Start." 'OK'
             Add-Result 'Start menu folder' 'OK' 'All apps > S7R-d'
@@ -1292,6 +1416,34 @@ function Invoke-Install {
             } else { Add-Result 'Account picture' 'SKIPPED' 'no files' }
         } catch { Write-S7 "Account picture not set: $($_.Exception.Message)" 'WARN'; Add-Result 'Account picture' 'WARN' }
     } else { Add-Result 'Account picture' 'SKIPPED' }
+
+    # ---- 11c. Taskbar badge (automatic) -------------------------------
+    Show-Step 'Taskbar badge (S7R-d next to the Start button)'
+    if ($SkipTaskbarBadge) {
+        Add-Result 'Taskbar badge' 'SKIPPED'
+    } elseif (-not (Test-Path -LiteralPath $BadgeSrc)) {
+        Write-S7 'TaskbarBadge\S7Rd-TaskbarBadge.ps1 not found in the package - badge skipped.' 'WARN'
+        Add-Result 'Taskbar badge' 'SKIPPED' 'script not in package'
+    } elseif ($script:DryRun) {
+        Write-S7 "DRY-RUN install taskbar badge to $BadgeAppDir (autostart at sign-in, Start menu shortcuts)"
+        Add-Result 'Taskbar badge' 'DRY-RUN'
+    } else {
+        try {
+            # Installed in a child process so it is copied, registered for autostart and given its
+            # shortcuts, but NOT started here (this window is elevated). It is started at the end,
+            # through Explorer, so it runs as the normal signed-in user.
+            $out = & $PsExe -NoProfile -ExecutionPolicy Bypass -File $BadgeSrc -Install -NoStart 2>&1
+            foreach ($l in @($out)) { if ("$l".Trim()) { Write-S7 "badge: $l" 'INFO' } }
+            if ((Test-Path -LiteralPath $BadgeInstalled) -and (Get-ItemProperty -Path $BadgeRunKey -Name 'S7Rd-TaskbarBadge' -ErrorAction SilentlyContinue)) {
+                $script:StartBadgeAtEnd = $true
+                Write-S7 'Taskbar badge installed: starts now and at every sign-in. Double-click it for options.' 'OK'
+                Add-Result 'Taskbar badge' 'OK' 'autostart at sign-in'
+            } else {
+                Write-S7 'Taskbar badge did not report a complete install.' 'WARN'
+                Add-Result 'Taskbar badge' 'WARN' 'run 5-Install-TaskbarBadge.cmd'
+            }
+        } catch { Write-S7 "Taskbar badge: $($_.Exception.Message)" 'WARN'; Add-Result 'Taskbar badge' 'WARN' }
+    }
 
     # ---- 12. Finalize ------------------------------------------------
     Show-Step 'Saving backup and refreshing shell'
@@ -1318,18 +1470,28 @@ try {
     $title = if ($Uninstall) { 'UNINSTALL' } else { 'INSTALL' }
     Write-S7 "=== S7R-d [BUILT DIFFERENT] Theme $title (v$Version)$(if ($script:DryRun) { ' - DRY RUN' }) ===" 'HEAD'
 
-    if ($Uninstall) { $script:StepTotal = 7; Invoke-Uninstall } else { Invoke-Install }
+    if ($Uninstall) { $script:StepTotal = 9; Invoke-Uninstall } else { Invoke-Install }
 
     if (-not $NoExplorerRestart -and -not $script:DryRun) {
         Write-S7 'Restarting Explorer...' 'INFO'
-        Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+        # only THIS session's Explorer (other signed-in users keep theirs)
+        Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $MySession } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 700
         # v7: delete the icon cache so the new icons show immediately
         Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'IconCache.db') -Force -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Explorer') -Filter 'iconcache_*.db' -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
         # Windows relaunches the shell on its own (in the user context); only fall back if it does not.
-        for ($i = 0; $i -lt 8 -and -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
-        if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+        $mine = { @(Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $MySession }).Count -gt 0 }
+        for ($i = 0; $i -lt 10 -and -not (& $mine); $i++) { Start-Sleep -Milliseconds 500 }
+        # Fallback only when not elevated: an Explorer started from an elevated window would run elevated
+        if (-not (& $mine)) {
+            if (Test-IsAdmin) { Write-S7 'Explorer did not come back by itself - press Ctrl+Shift+Esc > Run new task > explorer.' 'WARN' }
+            else { Start-Process explorer.exe }
+        }
+    }
+    if ($script:StartBadgeAtEnd -and -not $script:DryRun) {
+        Start-TaskbarBadge
     }
 
     Write-Progress -Activity 'S7R-d Theme' -Completed

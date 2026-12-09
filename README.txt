@@ -1,5 +1,17 @@
-S7R-d [BUILT DIFFERENT] - Windows 11 Theme Pack v8.0
+S7R-d [BUILT DIFFERENT] - Windows 11 Theme Pack v8.1
 ====================================================
+
+WHAT IS NEW IN v8.1
+  * TASKBAR BADGE IS NOW AUTOMATIC: 1-Install.cmd installs the glowing "S7R-d + bolt" next to the Start button,
+    starts it, and sets it to start at every sign-in. Nothing extra to click. 4-Uninstall.cmd removes it.
+    Do not want it? Run the installer with -SkipTaskbarBadge (5-/6-...TaskbarBadge.cmd still work on their own).
+    Closed it by accident? Start > S7R-d > "S7R-d Taskbar Badge". Options: double-click the badge.
+    New in the badge (v7.1): "Clock and date" live-info option, safer stop/uninstall (your session only).
+  * S7R-d Studio (live theme editor, no admin) now also appears in Start > S7R-d when S7Rd-Studio.ps1 is in the pack.
+  * Accent: full Windows 11 accent palette is written, so Start, taskbar, buttons and links all use matching violets.
+  * Safer: Explorer restart and the desktop-user check only touch YOUR session; -SkipWallpaper is honored by the
+    .theme file; elevation always uses Windows PowerShell (works when started from ISE / VS Code); uninstall now
+    really deletes the icon values it created.
 
 WHAT IS NEW IN v8.0  (on top of v7.0)
   ICONS - 113 icons now, and the theme reaches almost every icon you see on the PC:
@@ -28,7 +40,8 @@ QUICK START
   2. Double-click 2-Preview-DryRun.cmd   -> shows the plan, changes NOTHING.
   3. Double-click 1-Install.cmd           -> accept the admin (UAC) prompt. Explorer restarts once.
   4. RESTART the PC once (PC name + sounds).  Then run 3-Verify.cmd (all PASS).
-  5. Optional: 5-Install-TaskbarBadge.cmd -> S7R-d on the taskbar (6- removes it).
+  5. The S7R-d taskbar badge is installed and started automatically by step 3 (6-Uninstall-TaskbarBadge.cmd removes
+     only the badge; 5-Install-TaskbarBadge.cmd re-installs it).
      Windows 11: turn Widgets off (Settings > Personalization > Taskbar) if you want the left edge free.
   Undo everything: 4-Uninstall.cmd (restores old theme, cursors, sounds, icons, PC name).
 

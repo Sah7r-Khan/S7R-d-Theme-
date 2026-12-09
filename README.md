@@ -65,39 +65,46 @@ Keyboard shortcuts: `Ctrl+Z` undo · `Ctrl+1`–`Ctrl+7` switch pages · `F5` re
 ```
 Every key except `Name` is optional. Only the keys present are applied. `Wallpaper` can be a full path, a file name from the gallery, or `hero`.
 
-## Installer (v5.0)
+## Installer (v8.1)
+
+Double-click **`1-Install.cmd`** (or `2-Preview-DryRun.cmd` first to see the plan without changing anything).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Install-S7RdTheme.ps1            # install
-.\Install-S7RdTheme.ps1 -SlideshowMinutes 10 -Shuffle -RestorePoint
+powershell -ExecutionPolicy Bypass -File .\Install-S7RdTheme.ps1            # install everything
 .\Install-S7RdTheme.ps1 -DryRun                                             # show actions only
 .\Install-S7RdTheme.ps1 -Verify                                             # PASS/FAIL report
-.\Install-S7RdTheme.ps1 -Uninstall
-.\Install-S7RdTheme.ps1 -GenerateManifest                                   # write SHA256SUMS.txt
+.\Install-S7RdTheme.ps1 -Uninstall                                          # restore your old look
+.\Install-S7RdTheme.ps1 -SkipTaskbarBadge -SkipPcName -Mode Light           # pick and choose
 ```
 Run `Get-Help .\Install-S7RdTheme.ps1 -Full` for every option. Exit codes: `0` OK, `1` error, `2` problems found by `-Verify`.
 
-**Changes in v5.0**
-- The backup is now stored per user in `%LOCALAPPDATA%\S7Rd`. A v4 backup in ProgramData is still read.
-- Backup entries are checked against an allow-list, and uninstall only re-applies `.theme` files from Windows' own theme folders. A tampered `backup.json` can no longer be used to write arbitrary registry keys as admin.
-- Uninstall now removes values and keys that did not exist before install. This fixes the blank Recycle Bin icon and leftover sound paths.
-- `-SkipWallpaper` is now honored by the generated `.theme` file.
-- The backup is saved after every step, so closing the window mid-install is safe.
-- Explorer is restarted for your session only, and the installer never starts an elevated shell.
-- `-Verify` checks the options you actually installed with.
-- Files not listed in `SHA256SUMS.txt` are skipped (use `-AllowUnlisted` to include them).
-- Old wallpapers are cleared before copying, so stale images no longer appear in the slideshow.
-- The accent sets the full Windows 11 palette.
-- Elevation works from PowerShell ISE and VS Code.
+It installs wallpapers (slideshow), accent and dark mode, lock screen, a voice sound scheme, 113 icons (Recycle Bin, This PC, folders, drives, ~85 file types), 17 cursors, Windows branding, the PC name, a Start-menu folder, the account picture, and **the S7R-d taskbar badge**.
+
+**New in v8.1**
+- **The taskbar badge installs automatically.** It's started as you (not as admin), starts at every sign-in, and is removed by `-Uninstall`. `-SkipTaskbarBadge` turns it off. If you close it, reopen it from Start > S7R-d > *S7R-d Taskbar Badge*. To change its options, double-click it.
+- **Cursor backgrounds are made transparent automatically.** `Repair-S7RdCursors.ps1` clears solid black or white squares from every frame and size of the installed `.cur`/`.ani` files. Your package files stay unchanged, so `SHA256SUMS.txt` still matches.
+- S7R-d Studio is added to Start > S7R-d.
+- The full Windows 11 accent palette is written, so Start and the taskbar use matching shades.
+- Safer behaviour:
+  - Explorer restart and the desktop-user check only affect your own session.
+  - `-SkipWallpaper` is honored by the `.theme` file.
+  - Elevation always uses Windows PowerShell.
+  - Uninstall deletes the `(Default)` icon values it created.
+
+**Taskbar badge v7.1** (`TaskbarBadge\S7Rd-TaskbarBadge.ps1`)
+- Adds `-NoStart`, a *Clock and date* live-info option, and a Start-menu shortcut to start the badge again.
+- Stop and uninstall only touch your own session.
+- Hand-edited settings can no longer crash the options window.
 
 ## Package layout
 ```
-S7Rd-Studio.cmd           double-click launcher
-S7Rd-Studio.ps1           live editor (no admin)
+1-Install.cmd ... 8-Restore-ShortcutIcons.cmd   launchers (install, preview, verify, uninstall, badge, shortcut icons)
 Install-S7RdTheme.ps1     full installer (admin)
-Wallpapers\               .jpg/.png/.bmp; S7Rd-Wallpaper-Hero-4K.jpg is the default; *Lock* = lock screen
-Sounds\                   S7Rd-Notify.wav, S7Rd-Startup.wav, S7Rd-Shutdown.wav (optional)
-Icons\                    S7Rd-RecycleEmpty.ico, S7Rd-RecycleFull.ico, S7Rd-App.ico (optional)
+Repair-S7RdCursors.ps1    transparent cursor backgrounds (run by the installer; also standalone)
+S7Rd-Studio.cmd / .ps1    live editor (no admin)
+TaskbarBadge\             S7Rd-TaskbarBadge.ps1 + Install/Options/Preview/Reset launchers
+Apply-S7RdShortcutIcons.ps1, Sign-S7RdScripts.ps1   optional tools
+Wallpapers\ Sounds\ Icons\ Cursors\ Branding\ AccountPicture\   assets (checked against SHA256SUMS.txt)
 ```
 
 Requirements: Windows 10 or 11 (designed for Windows 11) and Windows PowerShell 5.1 (built in) or PowerShell 7.
