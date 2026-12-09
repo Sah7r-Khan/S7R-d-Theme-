@@ -1,0 +1,73 @@
+# Changelog
+
+## 8.3.4
+- **New clean portrait wallpapers** (`Wallpaper-Source/make-s7rd-portrait-clean.py`): Studio, Neon Hex, Synthwave, Bolt Power, Aurora and Magazine.
+  - Your photo stays at its own resolution and in its natural colours, with no filters on the face.
+  - Glow, shapes and the wordmark sit only behind or beside you.
+  - The straight cuts at the shoulders are faded out softly.
+- The effect-heavy designs 23–30 (contours, halftone, glitch, shards…) are no longer in the pack.
+- Your original wallpapers are included exactly as they are, with no upscaling or sharpening.
+- **Installer:**
+  - S7R-d wallpapers from earlier versions that are no longer in the pack are removed from the installed folder, so they leave the slideshow.
+  - Fixed the 8.3.3 copy fix: when it was given a folder (Sounds, Wallpapers, Cursors) it could move the whole folder aside while a file was locked. It now always works file by file.
+
+## 8.3.3
+- Reinstalling no longer stops with "cannot be performed on a file with a user-mapped section open". Windows keeps the sounds, cursors and icons it is using open, so files that are already up to date are now skipped. A locked file that changed is moved aside and replaced. A file that still can't be replaced only gives a warning.
+
+## 8.3.2
+- **Taskbar badge 8.1, permanent autostart:**
+  - The scheduled task is now registered from task XML. The old cmdlet-built 5-minute repetition was rejected on some Windows builds, so the task was never created.
+  - The Run key is kept as a second autostart. At sign-in it hands over to the task, or starts the badge itself if there is no task.
+  - Install and runtime errors go to `%LOCALAPPDATA%\S7Rd\TaskbarBadge\badge.log`.
+  - `-Verify` now reports the scheduled task state.
+
+## 8.3.1
+- Account picture now works: Windows only lets SYSTEM write the account-picture registry values, so the installer writes them (and uninstall restores them) through a temporary SYSTEM task that is deleted right after. The picture files stay in `C:\ProgramData\S7Rd\AccountPicture`.
+
+## 8.3
+- **S7R-d everywhere:**
+  - "S7R-d (C:)" display label in File Explorer;
+  - S7R-d Network and S7R-d Control Panel names;
+  - PC description;
+  - "S7R-d" power plan (`-SkipPowerPlan`);
+  - S7R-d Studio in the desktop right-click menu (`-SkipDesktopMenu`).
+  - Uninstall restores all of these.
+- **Taskbar badge 8.0:**
+  - permanent through a per-user scheduled task (starts at sign-in, 5-minute watchdog);
+  - Extruded 3D, Glass pill, Chrome and Neon looks;
+  - tagline layout and 3D flip;
+  - "Hide until next sign-in";
+  - errors no longer close it.
+- **Lively wallpaper:** 5 3D scenes (classic, hex tunnel, synthwave, galaxy, hex wave field) with auto-cycle and double-click to switch.
+- **New generators:**
+  - `Wallpaper-Source/` makes 8 portrait wallpapers;
+  - `Icon-Source/` makes 59 3D icons, the OEM logo and the account picture;
+  - `Cursor-Source/` makes 15 static cursors at 32–128 px.
+- **Packaging:**
+  - `S7R-d Setup.cmd` menu;
+  - `START-HERE.html` guide;
+  - `tools/build-package.py` builds the full, self-contained zip with a fresh `SHA256SUMS.txt`.
+
+## 8.2
+- Tone-only sound scheme: 27 synthesized S7R-d tones mapped to 66 Windows events (`-NoUiSounds`, `-VoiceSounds`).
+- **Lively fixes:**
+  - RAM and NET now show real values;
+  - the equalizer decays when music stops;
+  - no fake battery on desktops;
+  - lighter on the GPU.
+
+## 8.1
+- The taskbar badge installs automatically and starts as the signed-in user.
+- Cursor backgrounds are made transparent (`Repair-S7RdCursors.ps1`).
+- The full Windows 11 accent palette is written, and S7R-d Studio is added to the Start menu.
+- **Safety fixes:**
+  - Explorer restart only affects your own session;
+  - `-SkipWallpaper` is honored by the `.theme` file;
+  - elevation always uses Windows PowerShell;
+  - uninstall removes the icon values it created.
+
+## 8.0
+- 3D icon set for folders, drives, devices and about 85 file types; animated glint cursors; taskbar badge v7.
+
+## 5.0
+- S7R-d Studio live editor: real-time, no admin, undo, profiles, restore original look.

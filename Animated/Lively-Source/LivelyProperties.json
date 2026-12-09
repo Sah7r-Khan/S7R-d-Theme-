@@ -1,0 +1,66 @@
+{
+  "scene": {
+    "type": "dropdown",
+    "text": "3D scene",
+    "value": 0,
+    "items": [
+      "Classic bolt (rings, grid, particles)",
+      "Hex tunnel",
+      "Synthwave valley",
+      "Galaxy",
+      "Hex wave field"
+    ]
+  },
+  "cycle": {
+    "type": "slider",
+    "text": "Change scene every (minutes, 0 = never)",
+    "value": 0,
+    "min": 0,
+    "max": 30,
+    "step": 1
+  },
+  "speed": {
+    "type": "slider",
+    "text": "Animation speed",
+    "value": 1,
+    "min": 0.2,
+    "max": 3,
+    "step": 0.1
+  },
+  "fps": {
+    "type": "slider",
+    "text": "Max FPS",
+    "value": 60,
+    "min": 15,
+    "max": 120,
+    "step": 5
+  },
+  "hud": {
+    "type": "checkbox",
+    "text": "Show clock and system stats",
+    "value": true
+  },
+  "audio": {
+    "type": "checkbox",
+    "text": "React to system audio",
+    "value": true
+  },
+  "particles": {
+    "type": "checkbox",
+    "text": "Particles",
+    "value": true
+  },
+  "ghost": {
+    "type": "slider",
+    "text": "Portrait visibility (%)",
+    "value": 16,
+    "min": 0,
+    "max": 40,
+    "step": 1
+  },
+  "accent": {
+    "type": "color",
+    "text": "Accent color",
+    "value": "#8a2be2"
+  }
+}
