@@ -126,7 +126,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:DryRun = [bool]$DryRun
-$Version = '8.3.1'
+$Version = '8.3.2'
 
 # ---------------------------------------------------------------
 # Constants and paths
@@ -766,7 +766,9 @@ function Invoke-Verify {
         Add-Check "PC name = $PcName" ($pn -ieq $PcName) "$pn (restart needed if just changed)"
     }
     if (-not $SkipTaskbarBadge) {
-        Add-Check 'Taskbar badge installed (permanent autostart)' ((Test-Path -LiteralPath $BadgeInstalled) -and (Test-BadgeAutostart)) "$BadgeInstalled"
+        Add-Check 'Taskbar badge installed (autostart)' ((Test-Path -LiteralPath $BadgeInstalled) -and (Test-BadgeAutostart)) "$BadgeInstalled"
+        $bt = $null; try { $bt = Get-ScheduledTask -TaskName $BadgeTaskName -TaskPath '\' -ErrorAction Stop } catch { }
+        Add-Check 'Taskbar badge permanent (scheduled task)' ([bool]$bt -and $bt.State -ne 'Disabled') $(if ($bt) { "task state: $($bt.State)" } else { 'no task - see %LOCALAPPDATA%\S7Rd\TaskbarBadge\badge.log' })
         $running = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -like '*S7Rd-TaskbarBadge.ps1*' -and $_.CommandLine -notlike '*-Install*' -and $_.SessionId -eq $MySession }).Count
         Add-Check 'Taskbar badge running' ($running -gt 0) "$running process(es)"

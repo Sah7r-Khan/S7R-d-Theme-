@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    S7R-d [BUILT DIFFERENT] - Taskbar Badge v8.0
+    S7R-d [BUILT DIFFERENT] - Taskbar Badge v8.1
     Shows the S7R-d name and bolt directly on the Windows taskbar: NO background, no box,
     only glowing text and the bolt symbol, with a full options window and live behaviour.
 
@@ -20,6 +20,10 @@
     .\S7Rd-TaskbarBadge.ps1 -Install -NoStart   # used by Install-S7RdTheme.ps1 (it starts the badge itself)
 
 .NOTES
+    v8.1: the scheduled task is registered from task XML (works on every Windows 10/11 build) and the
+    Run key is kept as a second autostart that hands over to the task; install and runtime errors
+    are written to %LOCALAPPDATA%\S7Rd\TaskbarBadge\badge.log; a failed first draw no longer leaves
+    the badge without its timers.
     v8.0: 3D looks (Extruded 3D, Glass pill, Chrome, Neon), a Tagline layout, a 3D flip animation.
     Permanent on the taskbar: a per-user scheduled task starts the badge at sign-in and brings it
     back within 5 minutes if it is ever closed by a crash (falls back to the Run key if Task
@@ -99,26 +103,92 @@ function New-OptionsShortcut {
 function Get-BadgeTask {
     try { return (Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop) } catch { return $null }
 }
-function Register-BadgeTask {
+function Write-BadgeLog([string]$Msg) {
     try {
-        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $act = New-ScheduledTaskAction -Execute $HostExe -Argument (Get-HostArgs '') -WorkingDirectory $AppDir
-        $t1 = New-ScheduledTaskTrigger -AtLogOn -User $me
-        $t1.Delay = 'PT5S'                                   # let the taskbar appear first
-        try {
-            $t2 = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
-        } catch {
-            $t2 = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)
-        }
-        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-                 -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
-                 -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1) -Priority 7
-        $pr = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-        $task = New-ScheduledTask -Action $act -Trigger @($t1, $t2) -Settings $set -Principal $pr `
-                 -Description 'Keeps the S7R-d badge on the taskbar: starts it at sign-in and restarts it if it stops. Remove with S7Rd-TaskbarBadge.ps1 -Uninstall.'
-        Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -InputObject $task -Force -ErrorAction Stop | Out-Null
+        New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
+        $f = Join-Path $AppDir 'badge.log'
+        if ((Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -gt 256KB) { Remove-Item -LiteralPath $f -Force }
+        Add-Content -LiteralPath $f -Value ((Get-Date -Format 's') + '  ' + $Msg) -Encoding UTF8
+    } catch { }
+}
+function ConvertTo-XmlText([string]$t) { return [System.Security.SecurityElement]::Escape($t) }
+function Register-BadgeTask {
+    # Built from task XML: the cmdlet trigger objects behave differently between Windows builds
+    # (an endless repetition is rejected on some), XML is read the same way everywhere.
+    try {
+        $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+        $sid = $id.User.Value
+        $start = (Get-Date).Date.ToString('yyyy-MM-ddTHH:mm:ss')
+        $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>S7R-d</Author>
+    <Description>Keeps the S7R-d badge on the taskbar: starts it at sign-in and brings it back within 5 minutes if it stops. Remove with S7Rd-TaskbarBadge.ps1 -Uninstall.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>$sid</UserId>
+      <Delay>PT5S</Delay>
+    </LogonTrigger>
+    <TimeTrigger>
+      <Enabled>true</Enabled>
+      <StartBoundary>$start</StartBoundary>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$sid</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <DisallowStartOnRemoteAppSession>false</DisallowStartOnRemoteAppSession>
+    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>10</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$(ConvertTo-XmlText $HostExe)</Command>
+      <Arguments>$(ConvertTo-XmlText (Get-HostArgs ''))</Arguments>
+      <WorkingDirectory>$(ConvertTo-XmlText $AppDir)</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+        Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Xml $xml -Force -ErrorAction Stop | Out-Null
+        if (-not (Get-BadgeTask)) { throw 'the task was not found after registering it' }
+        Write-BadgeLog ('Scheduled task registered for ' + $id.Name + ' (' + $sid + ').')
         return $true
-    } catch { return $false }
+    } catch {
+        $script:TaskError = $_.Exception.Message
+        Write-BadgeLog ('Scheduled task could not be registered: ' + $_.Exception.Message)
+        return $false
+    }
+}
+function Set-RunKeyBackup {
+    # second autostart: at sign-in it hands over to the task (-Show), or runs the badge itself if there is no task
+    New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '-Show')) -PropertyType String -Force | Out-Null
 }
 function Remove-BadgeTask {
     try { Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop } catch { }
@@ -132,10 +202,8 @@ function Set-Autostart([bool]$On) {
     $t = Get-BadgeTask
     if ($t) {
         try { if ($On) { Enable-ScheduledTask -InputObject $t | Out-Null } else { Disable-ScheduledTask -InputObject $t | Out-Null } } catch { }
-        return
     }
-    if ($On) { New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '')) -PropertyType String -Force | Out-Null }
-    else { Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue }
+    if ($On) { Set-RunKeyBackup } else { Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue }
 }
 function Start-BadgeProcess {
     # through the task when it exists, so the watchdog sees the badge as running
@@ -170,13 +238,12 @@ if ($Install) {
     $icoSrc = Join-Path (Split-Path -Parent $PSScriptRoot) 'Icons\S7Rd-App.ico'
     if (-not (Test-Path -LiteralPath $icoSrc)) { $icoSrc = Join-Path $PSScriptRoot 'Icons\S7Rd-App.ico' }
     if (Test-Path -LiteralPath $icoSrc) { Copy-Item -LiteralPath $icoSrc -Destination (Join-Path $AppDir 'S7Rd-App.ico') -Force }
+    Write-BadgeLog ('Install v8.1 from ' + $PSCommandPath)
+    Set-RunKeyBackup
     if (Register-BadgeTask) {
-        # the task replaces the Run key; two autostarts would race for the badge
-        Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue
-        $how = 'scheduled task "' + $TaskName + '": starts at sign-in, comes back if it ever stops'
+        $how = 'permanent: scheduled task "' + $TaskName + '" starts it at sign-in and brings it back within 5 minutes'
     } else {
-        New-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $HostExe + '" ' + (Get-HostArgs '')) -PropertyType String -Force | Out-Null
-        $how = 'Run key: starts at every sign-in'
+        $how = 'starts at every sign-in (Run key); scheduled task failed: ' + $script:TaskError
     }
     New-OptionsShortcut
     if ($NoStart) {
@@ -190,7 +257,7 @@ if ($Install) {
     return
 }
 
-if ($Show -and (Test-Path -LiteralPath $AppPs1) -and ($PSCommandPath -eq $AppPs1)) {
+if ($Show -and (Test-Path -LiteralPath $AppPs1) -and ($PSCommandPath -ieq $AppPs1)) {
     $shown = $false
     try { $ev = [System.Threading.EventWaitHandle]::OpenExisting('Local\S7Rd-TaskbarBadge-Show'); [void]$ev.Set(); $shown = $true } catch { }
     if (-not $shown) {
@@ -930,9 +997,10 @@ $script:win.Add_DpiChanged({ $script:lastRect = $null; Update-Placement })
 
 $script:win.Add_ContentRendered({
     if ($script:fast) { return }
-    Update-Look
-    Update-Metrics
-    Update-Placement
+    # a failure in the first draw must not stop the timers below from starting
+    try { Update-Look } catch { Write-BadgeLog ('Update-Look: ' + $_.Exception.Message) }
+    try { Update-Metrics } catch { }
+    try { Update-Placement } catch { Write-BadgeLog ('Update-Placement: ' + $_.Exception.Message) }
 
     # fast loop: placement / visibility (250 ms) so the badge reacts almost instantly
     $script:fast = New-Object System.Windows.Threading.DispatcherTimer
@@ -984,6 +1052,7 @@ $script:win.Add_Closed({ try { Save-Settings } catch { } })
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = 'OnMainWindowClose'
 # a failure inside any handler must never take the badge off the taskbar
-$app.Add_DispatcherUnhandledException({ param($sender, $e) $e.Handled = $true })
+$app.Add_DispatcherUnhandledException({ param($sender, $e) $e.Handled = $true; Write-BadgeLog ('Handled error: ' + $e.Exception.Message) })
+Write-BadgeLog ('Badge started (PID ' + $PID + ', session ' + $MySession + ').')
 [void]$app.Run($script:win)
 try { $mutex.ReleaseMutex() } catch { }

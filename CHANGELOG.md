@@ -1,5 +1,12 @@
 # Changelog
 
+## 8.3.2
+- **Taskbar badge 8.1, permanent autostart:**
+  - The scheduled task is now registered from task XML. The old cmdlet-built 5-minute repetition was rejected on some Windows builds, so the task was never created.
+  - The Run key is kept as a second autostart. At sign-in it hands over to the task, or starts the badge itself if there is no task.
+  - Install and runtime errors go to `%LOCALAPPDATA%\S7Rd\TaskbarBadge\badge.log`.
+  - `-Verify` now reports the scheduled task state.
+
 ## 8.3.1
 - Account picture now works: Windows only lets SYSTEM write the account-picture registry values, so the installer writes them (and uninstall restores them) through a temporary SYSTEM task that is deleted right after. The picture files stay in `C:\ProgramData\S7Rd\AccountPicture`.
 
