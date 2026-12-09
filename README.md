@@ -109,6 +109,8 @@ Repair-S7RdCursors.ps1    transparent cursor backgrounds (run by the installer; 
 S7Rd-Studio.cmd / .ps1    live editor (no admin)
 TaskbarBadge\             S7Rd-TaskbarBadge.ps1 + Install/Options/Preview/Reset launchers
 Apply-S7RdShortcutIcons.ps1, Sign-S7RdScripts.ps1   optional tools
+Animated\Lively-Source\   editable source of the Lively 3D wallpaper
+Sound-Source\            tone generator (Python)
 Wallpapers\ Sounds\ Icons\ Cursors\ Branding\ AccountPicture\   assets (checked against SHA256SUMS.txt)
 ```
 
