@@ -1,5 +1,8 @@
 # Changelog
 
+## 8.3.3
+- Reinstalling no longer stops with "cannot be performed on a file with a user-mapped section open". Windows keeps the sounds, cursors and icons it is using open, so files that are already up to date are now skipped. A locked file that changed is moved aside and replaced. A file that still can't be replaced only gives a warning.
+
 ## 8.3.2
 - **Taskbar badge 8.1, permanent autostart:**
   - The scheduled task is now registered from task XML. The old cmdlet-built 5-minute repetition was rejected on some Windows builds, so the task was never created.

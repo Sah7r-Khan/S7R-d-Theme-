@@ -126,7 +126,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:DryRun = [bool]$DryRun
-$Version = '8.3.2'
+$Version = '8.3.3'
 
 # ---------------------------------------------------------------
 # Constants and paths
@@ -438,9 +438,37 @@ function New-Dir {
 }
 
 function Copy-Asset {
+    # Windows keeps sounds, cursors and icons it is using open (memory-mapped), and those files
+    # cannot be overwritten ("user-mapped section open"). So: skip identical files, retry, and
+    # if the file is still locked, move the old copy aside (allowed while mapped) and copy again.
     param([string]$Source, [string]$Destination)
     if ($script:DryRun) { Write-S7 "DRY-RUN copy $Source -> $Destination"; return }
-    Copy-Item -LiteralPath $Source -Destination $Destination -Force
+    $leaf = Split-Path -Path $Destination -Leaf
+    foreach ($stale in @(Get-ChildItem -Path ($Destination + '.old-*') -File -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $stale.FullName -Force -ErrorAction SilentlyContinue      # left by an earlier run
+    }
+    if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+        try {
+            if ((Get-Item -LiteralPath $Source).Length -eq (Get-Item -LiteralPath $Destination).Length -and
+                (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash) {
+                return                                                                    # already up to date
+            }
+        } catch { }
+    }
+    $err = $null
+    for ($i = 0; $i -lt 3; $i++) {
+        try { Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop; return }
+        catch { $err = $_; Start-Sleep -Milliseconds 400 }
+    }
+    try {
+        $old = $Destination + '.old-' + (Get-Date -Format 'yyyyMMddHHmmss')
+        Move-Item -LiteralPath $Destination -Destination $old -Force -ErrorAction Stop
+        Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+        Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue                # works once Windows lets go
+        Write-S7 "$leaf was in use by Windows; replaced it by moving the old copy aside." 'INFO'
+        return
+    } catch { }
+    Write-S7 "$leaf is in use by Windows and was kept as it is ($($err.Exception.Message)). Run the installer again after a restart to update it." 'WARN'
 }
 
 function Remove-Safe {
